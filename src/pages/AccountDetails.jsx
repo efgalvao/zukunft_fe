@@ -4,15 +4,19 @@ import {
   Landmark,
   Loader2,
   ArrowLeft,
+  ArrowLeftRight,
+  X,
   Receipt,
   FileBarChart,
   CheckCircle2,
 } from "lucide-react";
 import {
   getAccount,
+  getAccounts,
   consolidateReport,
   accountTypeLabel,
 } from "../services/accounts";
+import TransferForm from "../components/TransferForm";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 
 function today() {
@@ -48,9 +52,11 @@ export default function AccountDetails() {
   const navigate = useNavigate();
 
   const [account, setAccount] = useState(null);
+  const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const [isTransferring, setIsTransferring] = useState(false);
 
   const [report, setReport] = useState(null);
   const [reportDate, setReportDate] = useState(today);
@@ -72,14 +78,39 @@ export default function AccountDetails() {
     }
   }, [id, handleApiError]);
 
+  const loadAccounts = useCallback(async () => {
+    try {
+      const data = await getAccounts();
+      setAccounts(data);
+    } catch (err) {
+      handleApiError(err, "Erro ao carregar as contas disponíveis para transferência.");
+      console.error(err);
+    }
+  }, [handleApiError]);
+
   useEffect(() => {
     // Mesmo padrão adotado em Categories.jsx: busca inicial em função async no efeito
-    async function fetchAccount() {
-      await loadAccount();
+    async function fetchData() {
+      await Promise.all([loadAccount(), loadAccounts()]);
     }
 
-    fetchAccount();
-  }, [loadAccount]);
+    fetchData();
+  }, [loadAccount, loadAccounts]);
+
+  const handleTransferSuccess = async (created, submitted) => {
+    const transferenceDate = created?.date ?? submitted.date;
+
+    setSuccess(
+      `Transferência de ${formatCurrency(created?.amount ?? submitted.amount)} realizada${
+        transferenceDate ? ` em ${formatDate(transferenceDate)}` : ""
+      }.`
+    );
+
+    setIsTransferring(false);
+
+    // Recarrega a conta (saldo atualizado) e as demais contas usadas no formulário.
+    await Promise.all([loadAccount(), loadAccounts()]);
+  };
 
   const handleConsolidate = async (e) => {
     e.preventDefault();
@@ -117,13 +148,22 @@ export default function AccountDetails() {
             <ArrowLeft size={18} />
             <span>Voltar para Contas</span>
           </button>
-          <button
-            className="btn-primary btn-transactions"
-            onClick={() => navigate(`/accounts/${id}/transactions`)}
-          >
-            <Receipt size={18} />
-            <span>Ver Transações</span>
-          </button>
+          <div className="header-actions">
+            <button
+              className="btn-secondary btn-transfer"
+              onClick={() => setIsTransferring((prev) => !prev)}
+            >
+              {isTransferring ? <X size={18} /> : <ArrowLeftRight size={18} />}
+              <span>{isTransferring ? "Cancelar" : "Transferir"}</span>
+            </button>
+            <button
+              className="btn-primary btn-transactions"
+              onClick={() => navigate(`/accounts/${id}/transactions`)}
+            >
+              <Receipt size={18} />
+              <span>Ver Transações</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -134,6 +174,16 @@ export default function AccountDetails() {
           <CheckCircle2 size={18} />
           <span>{success}</span>
         </div>
+      )}
+
+      {isTransferring && (
+        <TransferForm
+          accounts={accounts}
+          defaultSenderId={account?.id}
+          onCancel={() => setIsTransferring(false)}
+          onSuccess={handleTransferSuccess}
+          onStaleAccounts={loadAccounts}
+        />
       )}
 
       {account && (
@@ -255,6 +305,21 @@ export default function AccountDetails() {
           justify-content: space-between;
           flex-wrap: wrap;
           gap: 16px;
+        }
+
+        .header-actions {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 12px;
+        }
+
+        .btn-transfer {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 8px 16px;
+          font-size: 14px;
         }
 
         .btn-back {
