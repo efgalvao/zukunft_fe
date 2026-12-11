@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Menu, X, LogOut, Home, Landmark, CreditCard, Tag, TrendingUp, ArrowLeftRight, HandCoins, Target } from "lucide-react";
+import { Menu, X, LogOut, Home, Landmark, CreditCard, Tag, TrendingUp, ArrowLeftRight, HandCoins, Target, FileUp } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import "./Navbar.css";
 
@@ -75,6 +75,10 @@ export default function Navbar() {
               <Link to="/financings" className="dropdown-item" onClick={() => setIsOpen(false)}>
                 <HandCoins size={18} />
                 <span>Financiamentos</span>
+              </Link>
+              <Link to="/upload" className="dropdown-item" onClick={() => setIsOpen(false)}>
+                <FileUp size={18} />
+                <span>Importar Arquivo</span>
               </Link>
               <button className="dropdown-item logout" onClick={handleLogout}>
                 <LogOut size={18} />

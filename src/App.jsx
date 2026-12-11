@@ -17,6 +17,7 @@ import Financings from "./pages/Financings";
 import FinancingDetails from "./pages/FinancingDetails";
 import AccountTransactions from "./pages/AccountTransactions";
 import Transferences from "./pages/Transferences";
+import FileUpload from "./pages/FileUpload";
 
 export default function App() {
   return (
@@ -127,6 +128,14 @@ export default function App() {
             element={
               <PrivateRoute>
                 <FinancingDetails />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/upload"
+            element={
+              <PrivateRoute>
+                <FileUpload />
               </PrivateRoute>
             }
           />
