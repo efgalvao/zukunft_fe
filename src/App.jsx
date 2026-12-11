@@ -18,6 +18,8 @@ import FinancingDetails from "./pages/FinancingDetails";
 import AccountTransactions from "./pages/AccountTransactions";
 import Transferences from "./pages/Transferences";
 import FileUpload from "./pages/FileUpload";
+import PastSummary from "./pages/PastSummary";
+import GlobalTransactions from "./pages/GlobalTransactions";
 
 export default function App() {
   return (
@@ -28,10 +30,34 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/cadastro" element={<Cadastro />} />
           <Route
+            path="/"
+            element={
+              <PrivateRoute>
+                <Dashboard />
+              </PrivateRoute>
+            }
+          />
+          <Route
             path="/dashboard"
             element={
               <PrivateRoute>
                 <Dashboard />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/past-summary"
+            element={
+              <PrivateRoute>
+                <PastSummary />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/transactions"
+            element={
+              <PrivateRoute>
+                <GlobalTransactions />
               </PrivateRoute>
             }
           />

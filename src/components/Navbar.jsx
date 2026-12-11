@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Menu, X, LogOut, Home, Landmark, CreditCard, Tag, TrendingUp, ArrowLeftRight, HandCoins, Target, FileUp } from "lucide-react";
+import { Menu, X, LogOut, Home, Landmark, CreditCard, Tag, TrendingUp, ArrowLeftRight, HandCoins, Target, FileUp, BarChart3, Receipt } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import "./Navbar.css";
 
@@ -34,7 +34,7 @@ export default function Navbar() {
     <nav className="navbar">
       <div className="navbar-container">
         <div className="navbar-brand">
-          <Link to="/dashboard" onClick={() => setIsOpen(false)}>Zukunft</Link>
+          <Link to="/" onClick={() => setIsOpen(false)}>Zukunft</Link>
         </div>
         
         <div className="navbar-menu-container" ref={menuRef}>
@@ -44,9 +44,17 @@ export default function Navbar() {
 
           {isOpen && (
             <div className="navbar-dropdown">
-              <Link to="/dashboard" className="dropdown-item" onClick={() => setIsOpen(false)}>
+              <Link to="/" className="dropdown-item" onClick={() => setIsOpen(false)}>
                 <Home size={18} />
                 <span>Página Inicial</span>
+              </Link>
+              <Link to="/past-summary" className="dropdown-item" onClick={() => setIsOpen(false)}>
+                <BarChart3 size={18} />
+                <span>Resumo Mensal</span>
+              </Link>
+              <Link to="/transactions" className="dropdown-item" onClick={() => setIsOpen(false)}>
+                <Receipt size={18} />
+                <span>Transações</span>
               </Link>
               <Link to="/accounts" className="dropdown-item" onClick={() => setIsOpen(false)}>
                 <Landmark size={18} />

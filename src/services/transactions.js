@@ -51,7 +51,7 @@ export function transactionKindLabel(value) {
   return labelFor(TRANSACTION_KIND_OPTIONS, value);
 }
 
-function normalizeTransaction(item) {
+export function normalizeTransaction(item) {
   if (!item || typeof item !== "object") return null;
 
   const attributes = item.attributes ?? item;
