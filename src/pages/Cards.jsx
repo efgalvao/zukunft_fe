@@ -1,11 +1,34 @@
-import { useState, useEffect } from "react";
-import api from "../services/api";
-import { CreditCard, Loader2, Plus, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  CreditCard,
+  Loader2,
+  Plus,
+  X,
+  Trash2,
+  Receipt,
+  CheckCircle2,
+} from "lucide-react";
+import { getCards, createCard, updateCard, deleteCard } from "../services/cards";
+import { parseApiError } from "../utils/apiErrors";
+import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+
+function formatCurrency(value) {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  }).format(Number(value) || 0);
+}
 
 export default function Cards() {
+  const navigate = useNavigate();
+
   const [cards, setCards] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [success, setSuccess] = useState(null);
+
+  const handleApiError = useApiErrorHandler(setError);
 
   // Estados para o formulário de criação
   const [isCreating, setIsCreating] = useState(false);
@@ -19,102 +42,87 @@ export default function Cards() {
   const [editSubmitting, setEditSubmitting] = useState(false);
   const [editFormErrors, setEditFormErrors] = useState({});
 
-  useEffect(() => {
-    fetchCards();
-  }, []);
+  // Exclusão (carregamento por item)
+  const [deletingId, setDeletingId] = useState(null);
 
-  async function fetchCards() {
+  const loadCards = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
-      const response = await api.get("/api/v1/cards");
-      const data = response.data;
-      
-      let rawCards = [];
-      if (Array.isArray(data)) {
-        rawCards = data;
-      } else if (data.cards) {
-        rawCards = data.cards;
-      }
-
-      const formattedCards = rawCards.map((item) => {
-        if (item.attributes) {
-          return {
-            id: item.attributes.id || item.id,
-            ...item.attributes,
-          };
-        }
-        return item;
-      });
-
-      setCards(formattedCards);
+      const data = await getCards();
+      setCards(data);
     } catch (err) {
-      setError("Erro ao carregar cartões. Tente novamente mais tarde.");
+      handleApiError(err, "Erro ao carregar cartões. Tente novamente mais tarde.");
       console.error(err);
     } finally {
       setLoading(false);
     }
-  }
+  }, [handleApiError]);
+
+  useEffect(() => {
+    // Mesmo padrão adotado em Accounts.jsx: busca inicial em função async no efeito
+    async function fetchCards() {
+      await loadCards();
+    }
+
+    fetchCards();
+  }, [loadCards]);
+
+  const handleFormError = useCallback(
+    (err, setFieldErrors, fallbackMessage) => {
+      const parsed = parseApiError(err, fallbackMessage);
+
+      if (parsed.unauthorized) {
+        handleApiError(err, fallbackMessage);
+        return;
+      }
+
+      setFieldErrors(parsed.fieldErrors);
+      setError(parsed.message);
+    },
+    [handleApiError]
+  );
+
+  const closeCreateForm = () => {
+    setIsCreating(false);
+    setName("");
+    setFormErrors({});
+  };
 
   const handleCreateCard = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     setFormErrors({});
     setError(null);
+    setSuccess(null);
 
     try {
-      const response = await api.post("/api/v1/cards", {
-        card: {
-          name,
-          type: "Account::Card",
-        },
-      });
+      const created = await createCard({ name: name.trim() });
 
-      const resData = response.data;
-      let newCard = null;
-      if (resData.card) {
-        newCard = resData.card;
-      } else if (resData.attributes) {
-        newCard = {
-          id: resData.attributes.id || resData.id,
-          ...resData.attributes,
-        };
+      if (created) {
+        setCards((prev) =>
+          [...prev, created].sort((a, b) => String(a.name).localeCompare(String(b.name)))
+        );
       } else {
-        newCard = resData;
+        await loadCards();
       }
 
-      if (newCard.attributes) {
-        newCard = {
-          id: newCard.attributes.id || newCard.id,
-          ...newCard.attributes,
-        };
-      }
-
-      setCards((prev) => [newCard, ...prev]);
-      setName("");
-      setIsCreating(false);
+      setSuccess(`Cartão "${created?.name || name}" criado com sucesso.`);
+      closeCreateForm();
     } catch (err) {
-      if (err.response && err.response.status === 422) {
-        const errData = err.response.data.errors;
-        if (Array.isArray(errData)) {
-          setError(errData.join(", "));
-        } else if (typeof errData === "object" && errData !== null) {
-          setFormErrors(errData);
-          if (errData.base) {
-            setError(Array.isArray(errData.base) ? errData.base.join(", ") : errData.base);
-          } else {
-            setError("Erro de validação ao salvar cartão.");
-          }
-        } else {
-          setError("Erro ao salvar cartão.");
-        }
-      } else {
-        setError("Erro ao criar cartão. Tente novamente.");
-      }
+      handleFormError(err, setFormErrors, "Erro ao criar cartão. Tente novamente.");
       console.error(err);
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const startEditing = (card) => {
+    setEditingId(card.id);
+    setEditName(card.name);
+    setEditFormErrors({});
+    setError(null);
+    setSuccess(null);
   };
 
   const handleUpdateCard = async (e, cardId) => {
@@ -122,72 +130,44 @@ export default function Cards() {
     setEditSubmitting(true);
     setEditFormErrors({});
     setError(null);
+    setSuccess(null);
 
     try {
-      const response = await api.put(`/api/v1/cards/${cardId}`, {
-        id: cardId,
-        name: editName,
-        type: "Account::Card",
-        card: {
-          id: cardId,
-          name: editName,
-          type: "Account::Card",
-        },
-      });
-
-      const resData = response.data;
-      let updatedCard = null;
-      if (resData.card) {
-        updatedCard = resData.card;
-      } else if (resData.attributes) {
-        updatedCard = {
-          id: resData.attributes.id || resData.id,
-          ...resData.attributes,
-        };
-      } else {
-        updatedCard = resData;
-      }
-
-      if (updatedCard.attributes) {
-        updatedCard = {
-          id: updatedCard.attributes.id || updatedCard.id,
-          ...updatedCard.attributes,
-        };
-      }
+      const updated = await updateCard(cardId, { name: editName.trim() });
 
       setCards((prev) =>
-        prev.map((card) => (card.id === cardId ? { ...card, ...updatedCard } : card))
+        prev.map((card) => (card.id === cardId ? { ...card, ...(updated || {}) } : card))
       );
       setEditingId(null);
+      setSuccess("Cartão atualizado com sucesso.");
     } catch (err) {
-      if (err.response && err.response.status === 422) {
-        const errData = err.response.data.errors;
-        if (Array.isArray(errData)) {
-          setError(errData.join(", "));
-        } else if (typeof errData === "object" && errData !== null) {
-          setEditFormErrors(errData);
-          if (errData.base) {
-            setError(Array.isArray(errData.base) ? errData.base.join(", ") : errData.base);
-          } else {
-            setError("Erro de validação ao atualizar cartão.");
-          }
-        } else {
-          setError("Erro ao atualizar cartão.");
-        }
-      } else {
-        setError("Erro ao atualizar cartão. Tente novamente.");
-      }
+      handleFormError(err, setEditFormErrors, "Erro ao atualizar cartão. Tente novamente.");
       console.error(err);
     } finally {
       setEditSubmitting(false);
     }
   };
 
-  const formatCurrency = (value) => {
-    return new Intl.NumberFormat("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    }).format(value || 0);
+  const handleDeleteCard = async (card) => {
+    const confirmed = window.confirm(
+      `Deseja realmente excluir o cartão "${card.name}"?`
+    );
+    if (!confirmed) return;
+
+    setDeletingId(card.id);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      await deleteCard(card.id);
+      setCards((prev) => prev.filter((item) => item.id !== card.id));
+      setSuccess(`Cartão "${card.name}" excluído com sucesso.`);
+    } catch (err) {
+      handleApiError(err, "Erro ao excluir cartão. Tente novamente.");
+      console.error(err);
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   if (loading && cards.length === 0) {
@@ -205,11 +185,11 @@ export default function Cards() {
         <div className="header-content">
           <div>
             <h1>Meus Cartões</h1>
-            <p>Gerencie seus cartões de crédito e limites.</p>
+            <p>Gerencie seus cartões de crédito, faturas e despesas.</p>
           </div>
           <button
             className="btn-primary"
-            onClick={() => setIsCreating(!isCreating)}
+            onClick={() => (isCreating ? closeCreateForm() : setIsCreating(true))}
           >
             {isCreating ? <X size={18} /> : <Plus size={18} />}
             <span>{isCreating ? "Cancelar" : "Criar Cartão"}</span>
@@ -219,6 +199,14 @@ export default function Cards() {
 
       {error && <div className="error-message">{error}</div>}
 
+      {success && (
+        <div className="success-message">
+          <CheckCircle2 size={18} />
+          <span>{success}</span>
+        </div>
+      )}
+
+      {/* Formulário de Criação (empurra o conteúdo para baixo) */}
       {isCreating && (
         <div className="create-card-card">
           <h2>Novo Cartão</h2>
@@ -242,7 +230,7 @@ export default function Cards() {
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => setIsCreating(false)}
+                onClick={closeCreateForm}
                 disabled={submitting}
               >
                 Cancelar
@@ -263,76 +251,123 @@ export default function Cards() {
       )}
 
       <div className="cards-grid">
-        {cards.map((card) => (
-          <div key={card.id} className="card-item">
-            {editingId === card.id ? (
-              <form onSubmit={(e) => handleUpdateCard(e, card.id)} className="edit-form">
-                <h3>Editar Cartão</h3>
-                <div className="form-group">
-                  <label htmlFor={`edit-name-${card.id}`}>Nome do Cartão</label>
-                  <input
-                    id={`edit-name-${card.id}`}
-                    type="text"
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    required
-                  />
-                  {editFormErrors.name && (
-                    <span className="field-error">Nome {editFormErrors.name[0]}</span>
-                  )}
-                </div>
+        {cards.map((card) => {
+          const isEditing = editingId === card.id;
+          const balance = Number(card.balance) || 0;
 
-                <div className="form-actions">
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => setEditingId(null)}
-                    disabled={editSubmitting}
-                  >
-                    Cancelar
-                  </button>
-                  <button type="submit" className="btn-primary" disabled={editSubmitting}>
-                    {editSubmitting ? <Loader2 className="animate-spin" size={18} /> : "Salvar"}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <>
-                <div className="card-top">
-                  <div className="card-info">
-                    <div className="card-icon">
-                      <CreditCard size={24} />
-                    </div>
-                    <div>
-                      <h3 className="card-name">{card.name}</h3>
-                      <span className="card-type">Cartão de Crédito</span>
-                    </div>
+          return (
+            <div
+              key={card.id}
+              className={`card-item ${isEditing ? "" : "clickable-card"}`}
+              onClick={() => {
+                if (!isEditing) {
+                  navigate(`/cards/${card.id}`);
+                }
+              }}
+            >
+
+              {isEditing ? (
+                <form
+                  onSubmit={(e) => handleUpdateCard(e, card.id)}
+                  className="edit-form"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <h3>Editar Cartão</h3>
+                  <div className="form-group">
+                    <label htmlFor={`edit-name-${card.id}`}>Nome do Cartão</label>
+                    <input
+                      id={`edit-name-${card.id}`}
+                      type="text"
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      required
+                    />
+                    {editFormErrors.name && (
+                      <span className="field-error">Nome {editFormErrors.name[0]}</span>
+                    )}
                   </div>
-                  <button
-                    className="btn-secondary btn-edit-card"
-                    onClick={() => {
-                      setEditingId(card.id);
-                      setEditName(card.name);
-                      setEditFormErrors({});
-                    }}
-                    title="Editar Cartão"
-                  >
-                    Editar
-                  </button>
-                </div>
-                {card.balance !== undefined && (
+
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setEditingId(null)}
+                      disabled={editSubmitting}
+                    >
+                      Cancelar
+                    </button>
+                    <button type="submit" className="btn-primary" disabled={editSubmitting}>
+                      {editSubmitting ? <Loader2 className="animate-spin" size={18} /> : "Salvar"}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div className="card-top">
+                    <div className="card-info">
+                      <div className="card-icon">
+                        <CreditCard size={24} />
+                      </div>
+                      <div>
+                        <h3 className="card-name">{card.name}</h3>
+                        <span className="card-type">Cartão de Crédito</span>
+                      </div>
+                    </div>
+                    <button
+                      className="btn-secondary btn-edit-card"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startEditing(card);
+                      }}
+                      title="Editar Cartão"
+                    >
+                      Editar
+                    </button>
+                  </div>
+
                   <div className="card-balance">
                     <span className="balance-label">Fatura Atual</span>
-                    <span className={`balance-amount ${card.balance < 0 ? 'negative' : ''}`}>
+                    <span className={`balance-amount ${balance < 0 ? "negative" : ""}`}>
                       {formatCurrency(card.balance)}
                     </span>
                   </div>
-                )}
-              </>
-            )}
-          </div>
-        ))}
+
+                  <div className="card-actions">
+                    <button
+                      className="btn-secondary btn-card-action"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/accounts/${card.id}/transactions`);
+                      }}
+                      title="Ver Transações do Cartão"
+                    >
+                      <Receipt size={16} />
+                      <span>Transações</span>
+                    </button>
+
+                    <button
+                      className="btn-secondary btn-card-action btn-delete-card"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteCard(card);
+                      }}
+                      disabled={deletingId === card.id}
+                      title="Excluir Cartão"
+                    >
+                      {deletingId === card.id ? (
+                        <Loader2 className="animate-spin" size={16} />
+                      ) : (
+                        <Trash2 size={16} />
+                      )}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
+
 
       <style>{`
         .page-container {
@@ -381,6 +416,12 @@ export default function Cards() {
 
         .btn-primary:hover {
           opacity: 0.9;
+        }
+
+        .btn-primary:disabled,
+        .btn-secondary:disabled {
+          opacity: 0.6;
+          cursor: not-allowed;
         }
 
         .btn-secondary {
@@ -445,7 +486,8 @@ export default function Cards() {
           color: var(--text-h);
         }
 
-        .form-group input {
+        .form-group input,
+        .form-group select {
           padding: 12px;
           border-radius: 8px;
           border: 1px solid var(--border);
@@ -456,7 +498,8 @@ export default function Cards() {
           transition: border-color 0.2s;
         }
 
-        .form-group input:focus {
+        .form-group input:focus,
+        .form-group select:focus {
           border-color: var(--accent);
         }
 
@@ -471,6 +514,7 @@ export default function Cards() {
           gap: 12px;
           margin-top: 8px;
         }
+
 
         .center-container {
           display: flex;
@@ -494,6 +538,18 @@ export default function Cards() {
         .error-message {
           background-color: rgba(255, 59, 59, 0.1);
           color: #ff3b3b;
+          padding: 16px;
+          border-radius: 8px;
+          margin-bottom: 24px;
+          text-align: left;
+        }
+
+        .success-message {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          background-color: rgba(34, 197, 94, 0.12);
+          color: #22c55e;
           padding: 16px;
           border-radius: 8px;
           margin-bottom: 24px;
@@ -525,6 +581,10 @@ export default function Cards() {
           gap: 24px;
           transition: transform 0.2s, box-shadow 0.2s;
           text-align: left;
+        }
+
+        .card-item.clickable-card {
+          cursor: pointer;
         }
 
         .card-item:hover {
@@ -572,6 +632,7 @@ export default function Cards() {
           display: flex;
           align-items: center;
           justify-content: center;
+          flex-shrink: 0;
         }
 
         .card-name {
@@ -611,6 +672,33 @@ export default function Cards() {
           color: #ff3b3b;
         }
 
+        .card-actions {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px;
+          margin-top: auto;
+        }
+
+        .btn-card-action {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          padding: 8px 12px;
+          font-size: 14px;
+        }
+
+        .btn-delete-card {
+          margin-left: auto;
+          color: #ff3b3b;
+          border-color: rgba(255, 59, 59, 0.4);
+        }
+
+        .btn-delete-card:hover {
+          background-color: rgba(255, 59, 59, 0.1);
+          color: #ff3b3b;
+        }
+
         @media (max-width: 768px) {
           .cards-grid {
             grid-template-columns: 1fr;
@@ -620,3 +708,4 @@ export default function Cards() {
     </div>
   );
 }
+

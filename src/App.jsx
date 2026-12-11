@@ -8,6 +8,7 @@ import Dashboard from "./pages/Dashboard";
 import Accounts from "./pages/Accounts";
 import AccountDetails from "./pages/AccountDetails";
 import Cards from "./pages/Cards";
+import CardDetails from "./pages/CardDetails";
 import Categories from "./pages/Categories";
 import Investments from "./pages/Investments";
 import AccountTransactions from "./pages/AccountTransactions";
@@ -57,6 +58,14 @@ export default function App() {
             element={
               <PrivateRoute>
                 <Cards />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/cards/:id"
+            element={
+              <PrivateRoute>
+                <CardDetails />
               </PrivateRoute>
             }
           />
