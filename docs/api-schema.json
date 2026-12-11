@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "meta": {
+    "title": "ZUKUNFT V2 — Normalized API Schema (React + JSON API) — Accounts",
+    "version": "2.0.0-normalized",
+    "generated_at": "2026-12-07T09:14:37-03:00",
+    "base_path": "/api/v1",
+    "conventions": {
+      "monetary_values": "number (decimal em BRL, ex.: 103.61 ou -13748.07). Formatação via Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }) no React.",
+      "dates": "ISO-8601 'YYYY-MM-DD' para datas de negócio e 'YYYY-MM-DDTHH:mm:ss-03:00' para timestamps.",
+      "enums": "Sempre em slug estável em inglês/snake_case tanto no request quanto no response; labels pt-BR mapeadas no frontend.",
+      "errors": "Respostas 422 retornam { errors: Record<string, string[]> }."
+    }
+  },
+  "enums": {
+    "AccountType": [
+      "Account::Savings",
+      "Account::Broker",
+      "Account::Card"
+    ],
+    "Accountind": {
+      "0": "savings",
+      "1": "broker",
+      "2": "card"
+    }
+  },
+  "models": {
+    "ValidationError": {
+      "errors": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "example": {
+          "name": [
+            "não pode ficar em branco"
+          ]
+        }
+      }
+    },
+    "Account": {
+      "id": {
+        "type": "integer"
+      },
+      "name": {
+        "type": "string"
+      },
+      "user_id": {
+        "type": "integer"
+      },
+      "balance": {
+        "type": "number",
+        "example": 103.61
+      },
+      "kind": {
+        "type": "integer",
+        "enum": [
+          0,
+          1
+        ]
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "Account::Savings",
+          "Account::Broker"
+        ]
+      },
+      "created_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updated_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    }
+  },
+  "routes": {
+    "accounts": [
+      {
+        "action": "index",
+        "method": "GET",
+        "path": "/api/v1/accounts",
+        "status": 200,
+        "request": {
+          "path_params": {},
+          "query_params": {},
+          "body": null
+        },
+        "response": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/models/Account"
+            }
+          }
+        }
+      },
+      {
+        "action": "show",
+        "method": "GET",
+        "path": "/api/v1/accounts/:id",
+        "status": 200,
+        "request": {
+          "path_params": {
+            "id": "integer"
+          },
+          "query_params": {},
+          "body": null
+        },
+        "response": {
+          "account": {
+            "$ref": "#/models/Account"
+          },
+          "expenses_by_category": {
+            "account_expenses": "Record<CategoryName, number>"
+          }
+        }
+      },
+      {
+        "action": "create",
+        "method": "POST",
+        "path": "/api/v1/accounts",
+        "status": 201,
+        "request": {
+          "path_params": {},
+          "query_params": {},
+          "body": {
+            "account": {
+              "name": {
+                "type": "string",
+                "required": true,
+                "example": "Nubank"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "Account::Savings",
+                  "Account::Broker"
+                ],
+                "required": true,
+                "example": "Account::Savings"
+              }
+            }
+          }
+        },
+        "response": {
+          "account": {
+            "$ref": "#/models/Account"
+          }
+        },
+        "error_422": {
+          "$ref": "#/models/ValidationError"
+        }
+      }
+    ]
+  }
+}

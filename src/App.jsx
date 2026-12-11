@@ -1,0 +1,84 @@
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { AuthProvider } from "./contexts/AuthContext";
+import PrivateRoute from "./components/PrivateRoute";
+import Navbar from "./components/Navbar";
+import Login from "./pages/Login";
+import Cadastro from "./pages/Cadastro";
+import Dashboard from "./pages/Dashboard";
+import Accounts from "./pages/Accounts";
+import AccountDetails from "./pages/AccountDetails";
+import Cards from "./pages/Cards";
+import Categories from "./pages/Categories";
+import Investments from "./pages/Investments";
+import AccountTransactions from "./pages/AccountTransactions";
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Navbar />
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/cadastro" element={<Cadastro />} />
+          <Route
+            path="/dashboard"
+            element={
+              <PrivateRoute>
+                <Dashboard />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/accounts"
+            element={
+              <PrivateRoute>
+                <Accounts />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/accounts/:id"
+            element={
+              <PrivateRoute>
+                <AccountDetails />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/accounts/:id/transactions"
+            element={
+              <PrivateRoute>
+                <AccountTransactions />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/cards"
+            element={
+              <PrivateRoute>
+                <Cards />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/categories"
+            element={
+              <PrivateRoute>
+                <Categories />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/investments"
+            element={
+              <PrivateRoute>
+                <Investments />
+              </PrivateRoute>
+            }
+          />
+          <Route path="*" element={<Navigate to="/login" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}
