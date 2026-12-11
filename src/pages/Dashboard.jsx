@@ -569,6 +569,10 @@ export default function Dashboard() {
           </ul>
         </section>
       )}
+
+      {/* Estilos da página também no estado com dados: sem isso os painéis,
+          grids e as barras (.progress-track/.progress-bar) ficam sem CSS. */}
+      <style>{pageStyles}</style>
     </div>
   );
 }
