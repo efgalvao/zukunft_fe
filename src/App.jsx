@@ -12,6 +12,7 @@ import CardDetails from "./pages/CardDetails";
 import Categories from "./pages/Categories";
 import Investments from "./pages/Investments";
 import AccountTransactions from "./pages/AccountTransactions";
+import Transferences from "./pages/Transferences";
 
 export default function App() {
   return (
@@ -66,6 +67,14 @@ export default function App() {
             element={
               <PrivateRoute>
                 <CardDetails />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/transferences"
+            element={
+              <PrivateRoute>
+                <Transferences />
               </PrivateRoute>
             }
           />

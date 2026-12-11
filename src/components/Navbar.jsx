@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Menu, X, LogOut, Home, Landmark, CreditCard, Tag, TrendingUp } from "lucide-react";
+import { Menu, X, LogOut, Home, Landmark, CreditCard, Tag, TrendingUp, ArrowLeftRight } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import "./Navbar.css";
 
@@ -55,6 +55,10 @@ export default function Navbar() {
               <Link to="/cards" className="dropdown-item" onClick={() => setIsOpen(false)}>
                 <CreditCard size={18} />
                 <span>Cartões</span>
+              </Link>
+              <Link to="/transferences" className="dropdown-item" onClick={() => setIsOpen(false)}>
+                <ArrowLeftRight size={18} />
+                <span>Transferências</span>
               </Link>
               <Link to="/categories" className="dropdown-item" onClick={() => setIsOpen(false)}>
                 <Tag size={18} />
