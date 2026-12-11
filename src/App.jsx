@@ -11,6 +11,8 @@ import Cards from "./pages/Cards";
 import CardDetails from "./pages/CardDetails";
 import Categories from "./pages/Categories";
 import Investments from "./pages/Investments";
+import Financings from "./pages/Financings";
+import FinancingDetails from "./pages/FinancingDetails";
 import AccountTransactions from "./pages/AccountTransactions";
 import Transferences from "./pages/Transferences";
 
@@ -91,6 +93,22 @@ export default function App() {
             element={
               <PrivateRoute>
                 <Investments />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/financings"
+            element={
+              <PrivateRoute>
+                <Financings />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/financings/:id"
+            element={
+              <PrivateRoute>
+                <FinancingDetails />
               </PrivateRoute>
             }
           />
