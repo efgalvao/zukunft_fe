@@ -1,173 +1,223 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import api from "../services/api";
-import { Landmark, Loader2, Plus, X } from "lucide-react";
+import {
+  Landmark,
+  Loader2,
+  Plus,
+  X,
+  Trash2,
+  Receipt,
+  FileBarChart,
+  CheckCircle2,
+} from "lucide-react";
+import {
+  getAccounts,
+  createAccount,
+  updateAccount,
+  deleteAccount,
+  consolidateReport,
+  ACCOUNT_TYPE_OPTIONS,
+  accountTypeLabel,
+} from "../services/accounts";
+import { parseApiError } from "../utils/apiErrors";
+import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+
+const DEFAULT_TYPE = ACCOUNT_TYPE_OPTIONS[0].value;
+
+function formatCurrency(value) {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  }).format(Number(value) || 0);
+}
+
+function formatReference(reference) {
+  const value = reference ? String(reference) : "";
+  if (value.length !== 4) return value;
+  return `${value.slice(0, 2)}/${value.slice(2)}`;
+}
 
 export default function Accounts() {
   const navigate = useNavigate();
+
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [success, setSuccess] = useState(null);
+
+  const handleApiError = useApiErrorHandler(setError);
 
   // Estados para o formulário de criação
   const [isCreating, setIsCreating] = useState(false);
   const [name, setName] = useState("");
-  const [type, setType] = useState("Account::Savings");
+  const [type, setType] = useState(DEFAULT_TYPE);
   const [submitting, setSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState({});
 
   // Estados para edição
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState("");
-  const [editType, setEditType] = useState("Account::Savings");
+  const [editType, setEditType] = useState(DEFAULT_TYPE);
   const [editSubmitting, setEditSubmitting] = useState(false);
   const [editFormErrors, setEditFormErrors] = useState({});
 
-  useEffect(() => {
-    fetchAccounts();
-  }, []);
+  // Exclusão e consolidação
+  const [deletingId, setDeletingId] = useState(null);
+  const [consolidatingId, setConsolidatingId] = useState(null);
+  const [reports, setReports] = useState({});
 
-  async function fetchAccounts() {
+  const loadAccounts = useCallback(async () => {
     try {
       setLoading(true);
-      const response = await api.get("/api/v1/accounts");
-      const data = response.data;
-      
-      let rawAccounts = [];
-      if (Array.isArray(data)) {
-        rawAccounts = data;
-      } else if (data.accounts) {
-        rawAccounts = data.accounts;
-      }
-
-      const formattedAccounts = rawAccounts.map((item) => {
-        if (item.attributes) {
-          return {
-            id: item.attributes.id || item.id,
-            ...item.attributes,
-          };
-        }
-        return item;
-      });
-
-      setAccounts(formattedAccounts);
+      setError(null);
+      const data = await getAccounts();
+      setAccounts(data);
     } catch (err) {
-      setError("Erro ao carregar contas. Tente novamente mais tarde.");
+      handleApiError(err, "Erro ao carregar contas. Tente novamente mais tarde.");
       console.error(err);
     } finally {
       setLoading(false);
     }
-  }
+  }, [handleApiError]);
+
+  useEffect(() => {
+    async function fetchAccounts() {
+      await loadAccounts();
+    }
+
+    fetchAccounts();
+  }, [loadAccounts]);
+
+  const handleFormError = useCallback(
+    (err, setFieldErrors, fallbackMessage) => {
+      const parsed = parseApiError(err, fallbackMessage);
+
+      if (parsed.unauthorized) {
+        handleApiError(err, fallbackMessage);
+        return;
+      }
+
+      setFieldErrors(parsed.fieldErrors);
+      setError(parsed.message);
+    },
+    [handleApiError]
+  );
+
+  const closeCreateForm = () => {
+    setIsCreating(false);
+    setName("");
+    setType(DEFAULT_TYPE);
+    setFormErrors({});
+  };
 
   const handleCreateAccount = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     setFormErrors({});
+    setError(null);
+    setSuccess(null);
 
     try {
-      const response = await api.post("/api/v1/accounts", {
-        account: {
-          name,
-          type,
-        },
-      });
+      const created = await createAccount({ name: name.trim(), type });
 
-      const resData = response.data;
-      let newAccount = null;
-      if (resData.account) {
-        newAccount = resData.account;
-      } else if (resData.attributes) {
-        newAccount = {
-          id: resData.attributes.id || resData.id,
-          ...resData.attributes,
-        };
+      if (created) {
+        setAccounts((prev) => [created, ...prev]);
       } else {
-        newAccount = resData;
+        await loadAccounts();
       }
 
-      setAccounts((prev) => [newAccount, ...prev]);
-      setName("");
-      setType("Account::Savings");
-      setIsCreating(false);
+      setSuccess(`Conta "${created?.name || name}" criada com sucesso.`);
+      closeCreateForm();
     } catch (err) {
-      if (err.response && err.response.status === 422) {
-        setFormErrors(err.response.data.errors || {});
-      } else {
-        setError("Erro ao criar conta. Tente novamente.");
-      }
+      handleFormError(err, setFormErrors, "Erro ao criar conta. Tente novamente.");
       console.error(err);
     } finally {
       setSubmitting(false);
     }
   };
 
+  const startEditing = (account) => {
+    setEditingId(account.id);
+    setEditName(account.name);
+    setEditType(account.account_type || DEFAULT_TYPE);
+    setEditFormErrors({});
+    setError(null);
+    setSuccess(null);
+  };
+
   const handleUpdateAccount = async (e, accountId) => {
     e.preventDefault();
     setEditSubmitting(true);
     setEditFormErrors({});
+    setError(null);
+    setSuccess(null);
 
     try {
-      const response = await api.put(`/api/v1/accounts/${accountId}`, {
-        id: accountId,
-        name: editName,
+      const updated = await updateAccount(accountId, {
+        name: editName.trim(),
         type: editType,
-        account: {
-          id: accountId,
-          name: editName,
-          type: editType,
-        },
       });
 
-      const resData = response.data;
-      let updatedAccount = null;
-      if (resData.account) {
-        updatedAccount = resData.account;
-      } else if (resData.attributes) {
-        updatedAccount = {
-          id: resData.attributes.id || resData.id,
-          ...resData.attributes,
-        };
-      } else {
-        updatedAccount = resData;
-      }
-
-      if (updatedAccount.attributes) {
-        updatedAccount = {
-          id: updatedAccount.attributes.id || updatedAccount.id,
-          ...updatedAccount.attributes,
-        };
-      }
-
       setAccounts((prev) =>
-        prev.map((acc) => (acc.id === accountId ? { ...acc, ...updatedAccount } : acc))
+        prev.map((account) =>
+          account.id === accountId ? { ...account, ...(updated || {}) } : account
+        )
       );
       setEditingId(null);
+      setSuccess("Conta atualizada com sucesso.");
     } catch (err) {
-      if (err.response && err.response.status === 422) {
-        setEditFormErrors(err.response.data.errors || {});
-      } else {
-        setError("Erro ao atualizar conta. Tente novamente.");
-      }
+      handleFormError(err, setEditFormErrors, "Erro ao atualizar conta. Tente novamente.");
       console.error(err);
     } finally {
       setEditSubmitting(false);
     }
   };
 
-  const formatCurrency = (value) => {
-    return new Intl.NumberFormat("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    }).format(value);
+  const handleDeleteAccount = async (account) => {
+    const confirmed = window.confirm(
+      `Deseja realmente excluir a conta "${account.name}"? As transações vinculadas também serão removidas.`
+    );
+    if (!confirmed) return;
+
+    setDeletingId(account.id);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      await deleteAccount(account.id);
+      setAccounts((prev) => prev.filter((item) => item.id !== account.id));
+      setReports((prev) => {
+        const next = { ...prev };
+        delete next[account.id];
+        return next;
+      });
+      setSuccess(`Conta "${account.name}" excluída com sucesso.`);
+    } catch (err) {
+      handleApiError(err, "Erro ao excluir conta. Tente novamente.");
+      console.error(err);
+    } finally {
+      setDeletingId(null);
+    }
   };
 
-  const getAccountTypeLabel = (typeValue) => {
-    const types = {
-      "Account::Savings": "Poupança",
-      "Account::Broker": "Investimentos",
-      "Account::Card": "Cartão de Crédito",
-    };
-    return types[typeValue] || typeValue;
+  const handleConsolidateReport = async (account) => {
+    setConsolidatingId(account.id);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      const report = await consolidateReport(account.id);
+      setReports((prev) => ({ ...prev, [account.id]: report }));
+      setSuccess(`Relatório de "${account.name}" consolidado com sucesso.`);
+    } catch (err) {
+      handleApiError(
+        err,
+        `Erro ao consolidar o relatório de "${account.name}". Tente novamente.`
+      );
+      console.error(err);
+    } finally {
+      setConsolidatingId(null);
+    }
   };
 
   if (loading && accounts.length === 0) {
@@ -185,11 +235,11 @@ export default function Accounts() {
         <div className="header-content">
           <div>
             <h1>Minhas Contas</h1>
-            <p>Gerencie suas contas e saldos.</p>
+            <p>Gerencie suas contas, saldos e relatórios mensais.</p>
           </div>
           <button
             className="btn-primary"
-            onClick={() => setIsCreating(!isCreating)}
+            onClick={() => (isCreating ? closeCreateForm() : setIsCreating(true))}
           >
             {isCreating ? <X size={18} /> : <Plus size={18} />}
             <span>{isCreating ? "Cancelar" : "Criar Conta"}</span>
@@ -198,6 +248,13 @@ export default function Accounts() {
       </header>
 
       {error && <div className="error-message">{error}</div>}
+
+      {success && (
+        <div className="success-message">
+          <CheckCircle2 size={18} />
+          <span>{success}</span>
+        </div>
+      )}
 
       {/* Formulário de Criação (empurra o conteúdo para baixo) */}
       {isCreating && (
@@ -227,8 +284,11 @@ export default function Accounts() {
                 onChange={(e) => setType(e.target.value)}
                 required
               >
-                <option value="Account::Savings">Poupança</option>
-                <option value="Account::Broker">Investimentos</option>
+                {ACCOUNT_TYPE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
               {formErrors.type && (
                 <span className="field-error">Tipo {formErrors.type[0]}</span>
@@ -239,7 +299,7 @@ export default function Accounts() {
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => setIsCreating(false)}
+                onClick={closeCreateForm}
                 disabled={submitting}
               >
                 Cancelar
@@ -260,99 +320,187 @@ export default function Accounts() {
       )}
 
       <div className="accounts-grid">
-        {accounts.map((account) => (
-          <div
-            key={account.id}
-            className={`account-card ${editingId !== account.id ? 'clickable-card' : ''}`}
-            onClick={() => {
-              if (editingId !== account.id) {
-                navigate(`/accounts/${account.id}`);
-              }
-            }}
-          >
-            {editingId === account.id ? (
-              <form onSubmit={(e) => handleUpdateAccount(e, account.id)} className="edit-form" onClick={(e) => e.stopPropagation()}>
-                <h3>Editar Conta</h3>
-                <div className="form-group">
-                  <label htmlFor={`edit-name-${account.id}`}>Nome da Conta</label>
-                  <input
-                    id={`edit-name-${account.id}`}
-                    type="text"
-                    value={editName}
-                    onChange={(e) => setEditName(e.target.value)}
-                    required
-                  />
-                  {editFormErrors.name && (
-                    <span className="field-error">Nome {editFormErrors.name[0]}</span>
-                  )}
-                </div>
+        {accounts.map((account) => {
+          const report = reports[account.id];
+          const isEditing = editingId === account.id;
 
-                <div className="form-group">
-                  <label htmlFor={`edit-type-${account.id}`}>Tipo de Conta</label>
-                  <select
-                    id={`edit-type-${account.id}`}
-                    value={editType}
-                    onChange={(e) => setEditType(e.target.value)}
-                    required
-                  >
-                    <option value="Account::Savings">Poupança</option>
-                    <option value="Account::Broker">Investimentos</option>
-                  </select>
-                  {editFormErrors.type && (
-                    <span className="field-error">Tipo {editFormErrors.type[0]}</span>
-                  )}
-                </div>
-
-                <div className="form-actions">
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => setEditingId(null)}
-                    disabled={editSubmitting}
-                  >
-                    Cancelar
-                  </button>
-                  <button type="submit" className="btn-primary" disabled={editSubmitting}>
-                    {editSubmitting ? <Loader2 className="animate-spin" size={18} /> : "Salvar"}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <>
-                <div className="account-top">
-                  <div className="account-info">
-                    <div className="account-icon">
-                      <Landmark size={24} />
-                    </div>
-                    <div>
-                      <h3 className="account-name">{account.name}</h3>
-                      <span className="account-type">{getAccountTypeLabel(account.type)}</span>
-                    </div>
+          return (
+            <div
+              key={account.id}
+              className={`account-card ${isEditing ? "" : "clickable-card"}`}
+              onClick={() => {
+                if (!isEditing) {
+                  navigate(`/accounts/${account.id}`);
+                }
+              }}
+            >
+              {isEditing ? (
+                <form
+                  onSubmit={(e) => handleUpdateAccount(e, account.id)}
+                  className="edit-form"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <h3>Editar Conta</h3>
+                  <div className="form-group">
+                    <label htmlFor={`edit-name-${account.id}`}>Nome da Conta</label>
+                    <input
+                      id={`edit-name-${account.id}`}
+                      type="text"
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      required
+                    />
+                    {editFormErrors.name && (
+                      <span className="field-error">Nome {editFormErrors.name[0]}</span>
+                    )}
                   </div>
-                  <button
-                    className="btn-secondary btn-edit-account"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setEditingId(account.id);
-                      setEditName(account.name);
-                      setEditType(account.type);
-                      setEditFormErrors({});
-                    }}
-                    title="Editar Conta"
-                  >
-                    Editar
-                  </button>
-                </div>
-                <div className="account-balance">
-                  <span className="balance-label">Saldo Atual</span>
-                  <span className={`balance-amount ${account.balance < 0 ? 'negative' : ''}`}>
-                    {formatCurrency(account.balance)}
-                  </span>
-                </div>
-              </>
-            )}
-          </div>
-        ))}
+
+                  <div className="form-group">
+                    <label htmlFor={`edit-type-${account.id}`}>Tipo de Conta</label>
+                    <select
+                      id={`edit-type-${account.id}`}
+                      value={editType}
+                      onChange={(e) => setEditType(e.target.value)}
+                      required
+                    >
+                      {ACCOUNT_TYPE_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                    {editFormErrors.type && (
+                      <span className="field-error">Tipo {editFormErrors.type[0]}</span>
+                    )}
+                  </div>
+
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setEditingId(null)}
+                      disabled={editSubmitting}
+                    >
+                      Cancelar
+                    </button>
+                    <button type="submit" className="btn-primary" disabled={editSubmitting}>
+                      {editSubmitting ? <Loader2 className="animate-spin" size={18} /> : "Salvar"}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div className="account-top">
+                    <div className="account-info">
+                      <div className="account-icon">
+                        <Landmark size={24} />
+                      </div>
+                      <div>
+                        <h3 className="account-name">{account.name}</h3>
+                        <span className="account-type">
+                          {accountTypeLabel(account.account_type || account.type)}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      className="btn-secondary btn-edit-account"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startEditing(account);
+                      }}
+                      title="Editar Conta"
+                    >
+                      Editar
+                    </button>
+                  </div>
+
+                  <div className="account-balance">
+                    <span className="balance-label">Saldo Atual</span>
+                    <span
+                      className={`balance-amount ${
+                        Number(account.balance) < 0 ? "negative" : ""
+                      }`}
+                    >
+                      {formatCurrency(account.balance)}
+                    </span>
+                  </div>
+
+                  {report && (
+                    <div className="report-summary">
+                      <span className="report-title">
+                        Relatório do mês
+                        {report.reference ? ` · ${formatReference(report.reference)}` : ""}
+                      </span>
+                      <div className="report-row">
+                        <span>Receitas</span>
+                        <span className="positive">{formatCurrency(report.month_income)}</span>
+                      </div>
+                      <div className="report-row">
+                        <span>Despesas</span>
+                        <span className="negative">{formatCurrency(report.month_expense)}</span>
+                      </div>
+                      <div className="report-row">
+                        <span>Saldo do mês</span>
+                        <span>{formatCurrency(report.month_balance)}</span>
+                      </div>
+                      <div className="report-row">
+                        <span>Saldo final</span>
+                        <span>{formatCurrency(report.final_account_balance)}</span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="account-actions">
+                    <button
+                      className="btn-secondary btn-card-action"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleConsolidateReport(account);
+                      }}
+                      disabled={consolidatingId === account.id}
+                      title="Consolidar Relatório do mês"
+                    >
+                      {consolidatingId === account.id ? (
+                        <Loader2 className="animate-spin" size={16} />
+                      ) : (
+                        <FileBarChart size={16} />
+                      )}
+                      <span>Consolidar Relatório</span>
+                    </button>
+
+                    <button
+                      className="btn-secondary btn-card-action"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/accounts/${account.id}/transactions`);
+                      }}
+                      title="Ver Transações"
+                    >
+                      <Receipt size={16} />
+                      <span>Transações</span>
+                    </button>
+
+                    <button
+                      className="btn-secondary btn-card-action btn-delete-account"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteAccount(account);
+                      }}
+                      disabled={deletingId === account.id}
+                      title="Excluir Conta"
+                    >
+                      {deletingId === account.id ? (
+                        <Loader2 className="animate-spin" size={16} />
+                      ) : (
+                        <Trash2 size={16} />
+                      )}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <style>{`
@@ -402,6 +550,12 @@ export default function Accounts() {
 
         .btn-primary:hover {
           opacity: 0.9;
+        }
+
+        .btn-primary:disabled,
+        .btn-secondary:disabled {
+          opacity: 0.6;
+          cursor: not-allowed;
         }
 
         .btn-secondary {
@@ -523,6 +677,18 @@ export default function Accounts() {
           text-align: left;
         }
 
+        .success-message {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          background-color: rgba(34, 197, 94, 0.12);
+          color: #22c55e;
+          padding: 16px;
+          border-radius: 8px;
+          margin-bottom: 24px;
+          text-align: left;
+        }
+
         .empty-state {
           display: flex;
           flex-direction: column;
@@ -599,6 +765,7 @@ export default function Accounts() {
           display: flex;
           align-items: center;
           justify-content: center;
+          flex-shrink: 0;
         }
 
         .account-name {
@@ -634,7 +801,71 @@ export default function Accounts() {
           font-family: var(--mono);
         }
 
-        .balance-amount.negative {
+        .balance-amount.negative,
+        .negative {
+          color: #ff3b3b;
+        }
+
+        .positive {
+          color: #22c55e;
+        }
+
+        .report-summary {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          padding: 16px;
+          border-radius: 12px;
+          background-color: var(--code-bg);
+          border: 1px solid var(--border);
+        }
+
+        .report-title {
+          font-size: 13px;
+          font-weight: 600;
+          text-transform: uppercase;
+          letter-spacing: 0.5px;
+          color: var(--text);
+        }
+
+        .report-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 12px;
+          font-size: 14px;
+          color: var(--text);
+        }
+
+        .report-row span:last-child {
+          font-family: var(--mono);
+          color: var(--text-h);
+        }
+
+        .account-actions {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px;
+          margin-top: auto;
+        }
+
+        .btn-card-action {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          padding: 8px 12px;
+          font-size: 14px;
+        }
+
+        .btn-delete-account {
+          margin-left: auto;
+          color: #ff3b3b;
+          border-color: rgba(255, 59, 59, 0.4);
+        }
+
+        .btn-delete-account:hover {
+          background-color: rgba(255, 59, 59, 0.1);
           color: #ff3b3b;
         }
 
@@ -647,3 +878,4 @@ export default function Accounts() {
     </div>
   );
 }
+

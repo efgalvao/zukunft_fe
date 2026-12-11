@@ -1,7 +1,68 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import api from "../services/api";
-import { Receipt, Loader2, ArrowLeft, ArrowUpRight, ArrowDownLeft, Calendar, Plus, X } from "lucide-react";
+import {
+  Receipt,
+  Loader2,
+  ArrowLeft,
+  ArrowUpRight,
+  ArrowDownLeft,
+  Calendar,
+  Plus,
+  X,
+  Pencil,
+  CalendarClock,
+  CheckCircle2,
+} from "lucide-react";
+import { getAccount } from "../services/accounts";
+import {
+  getTransactions,
+  createTransaction,
+  updateTransaction,
+  anticipateTransaction,
+  TRANSACTION_TYPE_OPTIONS,
+  TRANSACTION_GROUP_OPTIONS,
+  TRANSACTION_RECURRENCE_OPTIONS,
+  TRANSACTION_KIND_OPTIONS,
+  transactionTypeLabel,
+  transactionGroupLabel,
+} from "../services/transactions";
+import { getCategories } from "../services/categories";
+import { parseApiError } from "../utils/apiErrors";
+import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+
+const TODAY = () => new Date().toISOString().split("T")[0];
+
+function formatCurrency(value) {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  }).format(Number(value) || 0);
+}
+
+function formatDate(dateString) {
+  if (!dateString) return "";
+  const date = new Date(`${dateString}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return dateString;
+  return new Intl.DateTimeFormat("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(date);
+}
+
+function emptyForm() {
+  return {
+    title: "",
+    amount: "",
+    type: "Transaction::Expense",
+    categoryId: "",
+    date: TODAY(),
+    parcels: "1",
+    group: TRANSACTION_GROUP_OPTIONS[0].value,
+    recurrence: TRANSACTION_RECURRENCE_OPTIONS[0].value,
+    kind: "outflow",
+  };
+}
 
 export default function AccountTransactions() {
   const { id } = useParams();
@@ -11,173 +72,179 @@ export default function AccountTransactions() {
   const [transactions, setTransactions] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadingTransactions, setLoadingTransactions] = useState(true);
   const [error, setError] = useState(null);
+  const [success, setSuccess] = useState(null);
+  const [onlyFuture, setOnlyFuture] = useState(false);
 
-  // Estados para o formulário de criação de transação
-  const [isCreating, setIsCreating] = useState(false);
-  const [title, setTitle] = useState("");
-  const [categoryId, setCategoryId] = useState("");
-  const [amount, setAmount] = useState("");
-  const [type, setType] = useState("");
-  const [date, setDate] = useState(() => new Date().toISOString().split("T")[0]);
-  const [future, setFuture] = useState(false);
-  const [parcels, setParcels] = useState("1");
-  const [group, setGroup] = useState("");
-  const [recurrence, setRecurrence] = useState("0");
-  const [submitting, setSubmitting] = useState(false);
+  const handleApiError = useApiErrorHandler(setError);
+
+  // Formulário (criação e edição compartilham os mesmos campos)
+  const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState(emptyForm);
   const [formErrors, setFormErrors] = useState({});
+  const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    let isMounted = true;
+  // Antecipação
+  const [anticipatingId, setAnticipatingId] = useState(null);
+  const [anticipateDate, setAnticipateDate] = useState("");
+  const [anticipateSubmitting, setAnticipateSubmitting] = useState(false);
 
-    async function fetchData() {
+  const loadAccount = useCallback(
+    async (silent = false) => {
       try {
-        setLoading(true);
-        const [accountRes, transactionsRes, categoriesRes] = await Promise.all([
-          api.get(`/api/v1/accounts/${id}`),
-          api.get(`/api/v1/accounts/${id}/transactions`),
-          api.get("/api/v1/categories").catch(() => ({ data: [] }))
+        if (!silent) setLoading(true);
+        setError(null);
+
+        const [accountData, categoriesData] = await Promise.all([
+          getAccount(id),
+          getCategories().catch(() => []),
         ]);
 
-        if (!isMounted) return;
-
-        // Parse account
-        const accountData = accountRes.data;
-        let rawAccount = accountData.account || accountData;
-        if (rawAccount.attributes) {
-          rawAccount = {
-            id: rawAccount.attributes.id || rawAccount.id,
-            ...rawAccount.attributes,
-          };
-        }
-        setAccount(rawAccount);
-
-        // Parse transactions
-        const txData = transactionsRes.data;
-        let rawTransactions = [];
-        if (Array.isArray(txData)) {
-          rawTransactions = txData;
-        } else if (txData.transactions) {
-          rawTransactions = txData.transactions;
-        } else if (txData.data) {
-          rawTransactions = txData.data;
-        }
-
-        const formattedTransactions = rawTransactions.map((item) => {
-          if (item.attributes) {
-            return {
-              id: item.attributes.id || item.id,
-              ...item.attributes,
-            };
-          }
-          return item;
-        });
-        setTransactions(formattedTransactions);
-
-        // Parse categories
-        const catData = categoriesRes.data;
-        let rawCategories = [];
-        if (Array.isArray(catData)) {
-          rawCategories = catData;
-        } else if (catData.categories) {
-          rawCategories = catData.categories;
-        } else if (catData.data) {
-          rawCategories = catData.data;
-        }
-
-        const formattedCategories = rawCategories.map((item) => {
-          if (item.attributes) {
-            return {
-              id: item.attributes.id || item.id,
-              ...item.attributes,
-            };
-          }
-          return item;
-        });
-        setCategories(formattedCategories);
-
-        setLoading(false);
+        setAccount(accountData);
+        setCategories(categoriesData);
       } catch (err) {
-        if (!isMounted) return;
-        setError("Erro ao carregar dados. Tente novamente mais tarde.");
-        setLoading(false);
+        handleApiError(err, "Erro ao carregar dados da conta. Tente novamente mais tarde.");
         console.error(err);
+      } finally {
+        if (!silent) setLoading(false);
       }
+    },
+    [id, handleApiError]
+  );
+
+  const loadTransactions = useCallback(async () => {
+    try {
+      setLoadingTransactions(true);
+      const data = await getTransactions(id, { future: onlyFuture });
+      setTransactions(data);
+    } catch (err) {
+      handleApiError(err, "Erro ao carregar transações. Tente novamente mais tarde.");
+      console.error(err);
+    } finally {
+      setLoadingTransactions(false);
+    }
+  }, [id, onlyFuture, handleApiError]);
+
+  useEffect(() => {
+    // Mesmo padrão adotado em Categories.jsx: buscas iniciais em funções async no efeito
+    async function fetchAccount() {
+      await loadAccount();
     }
 
-    fetchData();
+    fetchAccount();
+  }, [loadAccount]);
 
-    return () => {
-      isMounted = false;
-    };
-  }, [id]);
+  useEffect(() => {
+    async function fetchTransactions() {
+      await loadTransactions();
+    }
 
-  const handleCreateTransaction = async (e) => {
+    fetchTransactions();
+  }, [loadTransactions]);
+
+  const categoryName = (categoryId) => {
+    if (!categoryId) return null;
+    return categories.find((cat) => String(cat.id) === String(categoryId))?.name ?? null;
+  };
+
+  const openCreateForm = () => {
+    setEditingId(null);
+    setForm(emptyForm());
+    setFormErrors({});
+    setError(null);
+    setSuccess(null);
+    setIsFormOpen(true);
+  };
+
+  const openEditForm = (transaction) => {
+    const isIncome = transaction.type === "Transaction::Income";
+
+    setEditingId(transaction.id);
+    setForm({
+      title: transaction.title ?? "",
+      amount: transaction.amount !== null && transaction.amount !== undefined
+        ? String(transaction.amount)
+        : "",
+      type: isIncome ? "Transaction::Income" : "Transaction::Expense",
+      categoryId: transaction.category_id ? String(transaction.category_id) : "",
+      date: transaction.date || TODAY(),
+      parcels: "1",
+      group: transaction.group || TRANSACTION_GROUP_OPTIONS[0].value,
+      recurrence: transaction.recurrence || TRANSACTION_RECURRENCE_OPTIONS[0].value,
+      kind: transaction.kind || (isIncome ? "inflow" : "outflow"),
+    });
+    setFormErrors({});
+    setError(null);
+    setSuccess(null);
+    setIsFormOpen(true);
+  };
+
+  const closeForm = () => {
+    setIsFormOpen(false);
+    setEditingId(null);
+    setForm(emptyForm());
+    setFormErrors({});
+  };
+
+  const updateField = (field) => (e) => {
+    const { value } = e.target;
+    setForm((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleTypeChange = (e) => {
+    const { value } = e.target;
+    setForm((prev) => ({
+      ...prev,
+      type: value,
+      kind: value === "Transaction::Income" ? "inflow" : "outflow",
+    }));
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     setFormErrors({});
     setError(null);
+    setSuccess(null);
+
+    const payload = {
+      title: form.title.trim(),
+      amount: form.amount,
+      type: form.type,
+      categoryId: form.categoryId,
+      date: form.date,
+      group: form.group,
+      recurrence: form.recurrence,
+      kind: form.kind,
+      parcels: form.parcels,
+    };
+
+    const fallbackMessage = editingId
+      ? "Erro ao atualizar transação. Tente novamente."
+      : "Erro ao criar transação. Tente novamente.";
 
     try {
-      const response = await api.post(`/api/v1/accounts/${id}/transactions`, {
-        transaction: {
-          title,
-          category_id: categoryId ? parseInt(categoryId, 10) : null,
-          amount: parseFloat(amount),
-          type,
-          date,
-          future: Boolean(future),
-          parcels: parcels ? parseInt(parcels, 10) : 1,
-          group: group || null,
-          recurrence: recurrence || null,
-        },
-      });
-
-      const resData = response.data;
-      let newTx = null;
-      if (resData.transaction) {
-        newTx = resData.transaction;
-      } else if (resData.attributes) {
-        newTx = {
-          id: resData.attributes.id || resData.id,
-          ...resData.attributes,
-        };
+      if (editingId) {
+        await updateTransaction(id, editingId, payload);
+        setSuccess("Transação atualizada com sucesso.");
       } else {
-        newTx = resData;
+        await createTransaction(id, payload);
+        setSuccess("Transação criada com sucesso.");
       }
 
-      if (newTx && newTx.attributes) {
-        newTx = {
-          id: newTx.attributes.id || newTx.id,
-          ...newTx.attributes,
-        };
-      }
-
-      setTransactions((prev) => [newTx, ...prev]);
-
-      // Reset form
-      setTitle("");
-      setCategoryId("");
-      setAmount("");
-      setType("");
-      setDate(new Date().toISOString().split("T")[0]);
-      setFuture(false);
-      setParcels("1");
-      setGroup("");
-      setRecurrence("");
-      setIsCreating(false);
+      closeForm();
+      await loadTransactions();
+      loadAccount(true);
     } catch (err) {
-      if (err.response && err.response.status === 422) {
-        const errData = err.response.data.errors;
-        if (Array.isArray(errData)) {
-          setError(errData.join(", "));
-        } else if (typeof errData === "object" && errData !== null) {
-          setFormErrors(errData);
-        } else {
-          setError("Dados inválidos ao criar transação.");
-        }
+      const parsed = parseApiError(err, fallbackMessage);
+
+      if (parsed.unauthorized) {
+        handleApiError(err, fallbackMessage);
       } else {
-        setError("Erro ao criar transação. Tente novamente.");
+        setFormErrors(parsed.fieldErrors);
+        setError(parsed.message);
       }
       console.error(err);
     } finally {
@@ -185,24 +252,41 @@ export default function AccountTransactions() {
     }
   };
 
-  const formatCurrency = (value) => {
-    return new Intl.NumberFormat("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    }).format(value || 0);
+  const startAnticipate = (transaction) => {
+    setAnticipatingId(transaction.id);
+    setAnticipateDate(transaction.date || TODAY());
+    setError(null);
+    setSuccess(null);
   };
 
-  const formatDate = (dateString) => {
-    if (!dateString) return "";
+  const cancelAnticipate = () => {
+    setAnticipatingId(null);
+    setAnticipateDate("");
+  };
+
+  const handleAnticipate = async (transaction) => {
+    if (!anticipateDate) {
+      setError("Informe a data para antecipar a transação.");
+      return;
+    }
+
+    setAnticipateSubmitting(true);
+    setError(null);
+    setSuccess(null);
+
     try {
-      const date = new Date(dateString);
-      return new Intl.DateTimeFormat("pt-BR", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-      }).format(date);
-    } catch {
-      return dateString;
+      await anticipateTransaction(id, transaction.id, anticipateDate);
+      setSuccess(
+        `Transação "${transaction.title}" antecipada para ${formatDate(anticipateDate)}.`
+      );
+      cancelAnticipate();
+      await loadTransactions();
+      loadAccount(true);
+    } catch (err) {
+      handleApiError(err, "Erro ao antecipar transação. Tente novamente.");
+      console.error(err);
+    } finally {
+      setAnticipateSubmitting(false);
     }
   };
 
@@ -225,21 +309,28 @@ export default function AccountTransactions() {
           </button>
           <button
             className="btn-primary"
-            onClick={() => setIsCreating(!isCreating)}
+            onClick={() => (isFormOpen ? closeForm() : openCreateForm())}
           >
-            {isCreating ? <X size={18} /> : <Plus size={18} />}
-            <span>{isCreating ? "Cancelar" : "Nova Transação"}</span>
+            {isFormOpen ? <X size={18} /> : <Plus size={18} />}
+            <span>{isFormOpen ? "Cancelar" : "Nova Transação"}</span>
           </button>
         </div>
       </header>
 
       {error && <div className="error-message">{error}</div>}
 
-      {/* Formulário de Criação de Transação */}
-      {isCreating && (
+      {success && (
+        <div className="success-message">
+          <CheckCircle2 size={18} />
+          <span>{success}</span>
+        </div>
+      )}
+
+      {/* Formulário de Transação (criação e edição) */}
+      {isFormOpen && (
         <div className="create-transaction-card">
-          <h2>Nova Transação</h2>
-          <form onSubmit={handleCreateTransaction} className="create-form">
+          <h2>{editingId ? "Editar Transação" : "Nova Transação"}</h2>
+          <form onSubmit={handleSubmit} className="create-form">
             <div className="form-row">
               <div className="form-group">
                 <label htmlFor="title">Título</label>
@@ -247,8 +338,8 @@ export default function AccountTransactions() {
                   id="title"
                   type="text"
                   placeholder="Ex: Supermercado, Salário"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  value={form.title}
+                  onChange={updateField("title")}
                   required
                 />
                 {formErrors.title && (
@@ -261,10 +352,11 @@ export default function AccountTransactions() {
                 <input
                   id="amount"
                   type="number"
+                  min="0.01"
                   step="0.01"
                   placeholder="0.00"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  value={form.amount}
+                  onChange={updateField("amount")}
                   required
                 />
                 {formErrors.amount && (
@@ -276,15 +368,12 @@ export default function AccountTransactions() {
             <div className="form-row">
               <div className="form-group">
                 <label htmlFor="type">Tipo</label>
-                <select
-                  id="type"
-                  value={type}
-                  onChange={(e) => setType(e.target.value)}
-                  required
-                >
-                  <option value="" disabled>Selecione o tipo</option>
-                  <option value="1">Despesa</option>
-                  <option value="0">Receita</option>
+                <select id="type" value={form.type} onChange={handleTypeChange} required>
+                  {TRANSACTION_TYPE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
                 </select>
                 {formErrors.type && (
                   <span className="field-error">Tipo {formErrors.type[0]}</span>
@@ -295,10 +384,10 @@ export default function AccountTransactions() {
                 <label htmlFor="category_id">Categoria</label>
                 <select
                   id="category_id"
-                  value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
+                  value={form.categoryId}
+                  onChange={updateField("categoryId")}
                 >
-                  <option value="">Selecione uma categoria (opcional)</option>
+                  <option value="">Sem categoria</option>
                   {categories.map((cat) => (
                     <option key={cat.id} value={cat.id}>
                       {cat.name}
@@ -317,8 +406,8 @@ export default function AccountTransactions() {
                 <input
                   id="date"
                   type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                  value={form.date}
+                  onChange={updateField("date")}
                   required
                 />
                 {formErrors.date && (
@@ -327,16 +416,16 @@ export default function AccountTransactions() {
               </div>
 
               <div className="form-group">
-                <label htmlFor="parcels">Parcelas</label>
-                <input
-                  id="parcels"
-                  type="number"
-                  min="1"
-                  value={parcels}
-                  onChange={(e) => setParcels(e.target.value)}
-                />
-                {formErrors.parcels && (
-                  <span className="field-error">Parcelas {formErrors.parcels[0]}</span>
+                <label htmlFor="kind">Fluxo</label>
+                <select id="kind" value={form.kind} onChange={updateField("kind")}>
+                  {TRANSACTION_KIND_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                {formErrors.kind && (
+                  <span className="field-error">Fluxo {formErrors.kind[0]}</span>
                 )}
               </div>
             </div>
@@ -344,18 +433,12 @@ export default function AccountTransactions() {
             <div className="form-row">
               <div className="form-group">
                 <label htmlFor="group">Grupo</label>
-                <select
-                  id="group"
-                  value={group}
-                  onChange={(e) => setGroup(e.target.value)}
-                >
-                  <option value="">Sem grupo (opcional)</option>
-                  <option value="0">Custos fixos</option>
-                  <option value="1">Conforto</option>
-                  <option value="2">Metas</option>
-                  <option value="3">Prazeres</option>
-                  <option value="4">Liberdade financeira</option>
-                  <option value="5">Conhecimento</option>
+                <select id="group" value={form.group} onChange={updateField("group")} required>
+                  {TRANSACTION_GROUP_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
                 </select>
                 {formErrors.group && (
                   <span className="field-error">Grupo {formErrors.group[0]}</span>
@@ -366,38 +449,58 @@ export default function AccountTransactions() {
                 <label htmlFor="recurrence">Recorrência</label>
                 <select
                   id="recurrence"
-                  value={recurrence}
-                  onChange={(e) => setRecurrence(e.target.value)}
+                  value={form.recurrence}
+                  onChange={updateField("recurrence")}
                 >
-                  <option value="0">Sem recorrência</option>
-                  <option value="1">Recorrente</option>
-                  <option value="2">Parcelado</option>
+                  {TRANSACTION_RECURRENCE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
                 </select>
+                {formErrors.recurrence && (
+                  <span className="field-error">Recorrência {formErrors.recurrence[0]}</span>
+                )}
               </div>
             </div>
 
-            <div className="form-group checkbox-group">
-              <label>
+            {!editingId && (
+              <div className="form-group">
+                <label htmlFor="parcels">Parcelas</label>
                 <input
-                  type="checkbox"
-                  checked={future}
-                  onChange={(e) => setFuture(e.target.checked)}
+                  id="parcels"
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={form.parcels}
+                  onChange={updateField("parcels")}
                 />
-                <span>Transação Futura</span>
-              </label>
-            </div>
+                <span className="form-hint">
+                  Informe 1 para lançamento único. Valores maiores criam as parcelas futuras.
+                </span>
+                {formErrors.parcels && (
+                  <span className="field-error">Parcelas {formErrors.parcels[0]}</span>
+                )}
+              </div>
+            )}
 
             <div className="form-actions">
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => setIsCreating(false)}
+                onClick={closeForm}
                 disabled={submitting}
               >
                 Cancelar
               </button>
               <button type="submit" className="btn-primary" disabled={submitting}>
-                {submitting ? <Loader2 className="animate-spin" size={18} /> : "Salvar Transação"}
+                {submitting ? (
+                  <Loader2 className="animate-spin" size={18} />
+                ) : editingId ? (
+                  "Salvar Transação"
+                ) : (
+                  "Criar Transação"
+                )}
               </button>
             </div>
           </form>
@@ -411,48 +514,160 @@ export default function AccountTransactions() {
           </div>
           <div>
             <h1>Transações{account ? ` - ${account.name}` : ""}</h1>
-            <span className="account-type-badge">Histórico de Movimentações</span>
+            <div className="account-badges">
+              <span className="account-type-badge">
+                {onlyFuture ? "Somente futuras" : "Mês atual"}
+              </span>
+              {account && (
+                <span className="account-type-badge">
+                  Saldo: {formatCurrency(account.balance)}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
+        <div className="filter-bar">
+          <button
+            type="button"
+            className={`btn-filter ${onlyFuture ? "" : "active"}`}
+            onClick={() => setOnlyFuture(false)}
+          >
+            Mês atual
+          </button>
+          <button
+            type="button"
+            className={`btn-filter ${onlyFuture ? "active" : ""}`}
+            onClick={() => setOnlyFuture(true)}
+          >
+            Somente futuras
+          </button>
+        </div>
+
         <div className="transactions-section">
-          {transactions.length === 0 ? (
+          {loadingTransactions ? (
+            <div className="no-transactions">
+              <Loader2 className="animate-spin" size={32} />
+              <p>Carregando transações...</p>
+            </div>
+          ) : transactions.length === 0 ? (
             <div className="no-transactions">
               <Receipt size={48} opacity={0.2} />
-              <p>Nenhuma transação registrada nesta conta.</p>
+              <p>
+                {onlyFuture
+                  ? "Nenhuma transação futura registrada nesta conta."
+                  : "Nenhuma transação registrada nesta conta no mês atual."}
+              </p>
             </div>
           ) : (
             <ul className="transactions-list">
-              {transactions.map((tx, index) => {
-                const amountVal = tx.amount !== undefined ? tx.amount : (tx.value || 0);
-                const isIncome = tx.type === "Transaction::Income";
+              {transactions.map((transaction) => {
+                const isIncome = transaction.type === "Transaction::Income";
+                const category = categoryName(transaction.category_id);
+                const isAnticipating = anticipatingId === transaction.id;
+
                 return (
-                  <li key={tx.id || index} className="transaction-item">
-                    <div className="transaction-left">
-                      <div className={`transaction-icon-badge ${isIncome ? 'income' : 'expense'}`}>
-                        {isIncome ? <ArrowDownLeft size={20} /> : <ArrowUpRight size={20} />}
-                      </div>
-                      <div className="transaction-info">
-                        <span className="transaction-description">
-                          {tx.title || tx.description || "Transação"}
-                        </span>
-                        <div className="transaction-meta">
-                          {tx.category && <span className="transaction-category">{tx.category.name || tx.category}</span>}
-                          {tx.date && (
-                            <span className="transaction-date">
-                              <Calendar size={14} />
-                              {formatDate(tx.date)}
+                  <li key={transaction.id} className="transaction-item">
+                    <div className="transaction-main">
+                      <div className="transaction-left">
+                        <div
+                          className={`transaction-icon-badge ${
+                            isIncome ? "income" : "expense"
+                          }`}
+                        >
+                          {isIncome ? <ArrowDownLeft size={20} /> : <ArrowUpRight size={20} />}
+                        </div>
+                        <div className="transaction-info">
+                          <span className="transaction-description">
+                            {transaction.title || "Transação"}
+                          </span>
+                          <div className="transaction-meta">
+                            <span className="transaction-type">
+                              {transactionTypeLabel(transaction.type)}
                             </span>
-                          )}
-                          {tx.parcels && tx.parcels > 1 && (
-                            <span className="transaction-parcels">{tx.parcels} parcelas</span>
-                          )}
+                            {category && (
+                              <span className="transaction-category">{category}</span>
+                            )}
+                            {transaction.group && (
+                              <span className="transaction-category">
+                                {transactionGroupLabel(transaction.group)}
+                              </span>
+                            )}
+                            {transaction.date && (
+                              <span className="transaction-date">
+                                <Calendar size={14} />
+                                {formatDate(transaction.date)}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
+
+                      <span
+                        className={`transaction-amount ${isIncome ? "income" : "expense"}`}
+                      >
+                        {isIncome ? "+" : "-"} {formatCurrency(transaction.amount)}
+                      </span>
                     </div>
-                    <span className={`transaction-amount ${isIncome ? 'income' : 'expense'}`}>
-                      {isIncome ? "+" : ""} {formatCurrency(amountVal)}
-                    </span>
+
+                    <div className="transaction-actions-row">
+                      <button
+                        type="button"
+                        className="btn-secondary btn-transaction-action"
+                        onClick={() => openEditForm(transaction)}
+                      >
+                        <Pencil size={16} />
+                        <span>Editar</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-transaction-action"
+                        onClick={() =>
+                          isAnticipating ? cancelAnticipate() : startAnticipate(transaction)
+                        }
+                      >
+                        <CalendarClock size={16} />
+                        <span>Antecipar</span>
+                      </button>
+                    </div>
+
+                    {isAnticipating && (
+                      <div className="anticipate-panel">
+                        <div className="form-group">
+                          <label htmlFor={`anticipate-date-${transaction.id}`}>
+                            Nova data da transação
+                          </label>
+                          <input
+                            id={`anticipate-date-${transaction.id}`}
+                            type="date"
+                            value={anticipateDate}
+                            onChange={(e) => setAnticipateDate(e.target.value)}
+                          />
+                        </div>
+                        <div className="form-actions">
+                          <button
+                            type="button"
+                            className="btn-secondary btn-transaction-action"
+                            onClick={cancelAnticipate}
+                            disabled={anticipateSubmitting}
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-primary btn-transaction-action"
+                            onClick={() => handleAnticipate(transaction)}
+                            disabled={anticipateSubmitting}
+                          >
+                            {anticipateSubmitting ? (
+                              <Loader2 className="animate-spin" size={16} />
+                            ) : (
+                              "Confirmar Antecipação"
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -506,6 +721,12 @@ export default function AccountTransactions() {
 
         .btn-primary:hover {
           opacity: 0.9;
+        }
+
+        .btn-primary:disabled,
+        .btn-secondary:disabled {
+          opacity: 0.6;
+          cursor: not-allowed;
         }
 
         .btn-secondary {
@@ -562,9 +783,6 @@ export default function AccountTransactions() {
           display: grid;
           grid-template-columns: 1fr 1fr;
           gap: 20px;
-          @media (max-width: 768px) {
-            grid-template-columns: 1fr;
-          }
         }
 
         .form-group {
@@ -596,18 +814,9 @@ export default function AccountTransactions() {
           border-color: var(--accent);
         }
 
-        .checkbox-group label {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          cursor: pointer;
-          font-weight: 500;
-        }
-
-        .checkbox-group input[type="checkbox"] {
-          width: 18px;
-          height: 18px;
-          accent-color: var(--accent);
+        .form-hint {
+          font-size: 13px;
+          color: var(--text);
         }
 
         .field-error {
@@ -649,12 +858,19 @@ export default function AccountTransactions() {
           display: flex;
           align-items: center;
           justify-content: center;
+          flex-shrink: 0;
         }
 
         .account-header-info h1 {
-          margin: 0 0 6px 0;
+          margin: 0 0 8px 0;
           font-size: 28px;
           color: var(--text-h);
+        }
+
+        .account-badges {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
         }
 
         .account-type-badge {
@@ -666,6 +882,35 @@ export default function AccountTransactions() {
           padding: 4px 10px;
           border-radius: 6px;
           border: 1px solid var(--border);
+        }
+
+        .filter-bar {
+          display: flex;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+
+        .btn-filter {
+          background-color: transparent;
+          color: var(--text);
+          border: 1px solid var(--border);
+          padding: 8px 16px;
+          border-radius: 999px;
+          font-size: 14px;
+          font-weight: 500;
+          cursor: pointer;
+          transition: background-color 0.2s, color 0.2s;
+        }
+
+        .btn-filter:hover {
+          background-color: var(--social-bg);
+          color: var(--text-h);
+        }
+
+        .btn-filter.active {
+          background-color: var(--accent-bg);
+          border-color: var(--accent-border);
+          color: var(--accent);
         }
 
         .transactions-section {
@@ -699,8 +944,8 @@ export default function AccountTransactions() {
 
         .transaction-item {
           display: flex;
-          justify-content: space-between;
-          align-items: center;
+          flex-direction: column;
+          gap: 12px;
           padding: 16px;
           background-color: var(--code-bg);
           border-radius: 12px;
@@ -710,6 +955,14 @@ export default function AccountTransactions() {
 
         .transaction-item:hover {
           border-color: var(--accent-border);
+        }
+
+        .transaction-main {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 12px;
+          flex-wrap: wrap;
         }
 
         .transaction-left {
@@ -725,6 +978,7 @@ export default function AccountTransactions() {
           display: flex;
           align-items: center;
           justify-content: center;
+          flex-shrink: 0;
         }
 
         .transaction-icon-badge.income {
@@ -752,6 +1006,7 @@ export default function AccountTransactions() {
         .transaction-meta {
           display: flex;
           align-items: center;
+          flex-wrap: wrap;
           gap: 12px;
           font-size: 13px;
           color: var(--text);
@@ -770,13 +1025,6 @@ export default function AccountTransactions() {
           gap: 4px;
         }
 
-        .transaction-parcels {
-          background-color: var(--social-bg);
-          padding: 2px 8px;
-          border-radius: 4px;
-          border: 1px solid var(--border);
-        }
-
         .transaction-amount {
           font-weight: 600;
           font-size: 18px;
@@ -789,6 +1037,46 @@ export default function AccountTransactions() {
 
         .transaction-amount.expense {
           color: var(--text-h);
+        }
+
+        .transaction-actions-row {
+          display: flex;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+
+        .btn-transaction-action {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          padding: 6px 12px;
+          font-size: 14px;
+        }
+
+        .anticipate-panel {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+          padding: 16px;
+          border-radius: 12px;
+          background-color: var(--bg);
+          border: 1px dashed var(--accent-border);
+        }
+
+        .anticipate-panel .form-actions {
+          margin-top: 0;
+        }
+
+        .success-message {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          background-color: rgba(34, 197, 94, 0.12);
+          color: #22c55e;
+          padding: 16px;
+          border-radius: 8px;
+          margin-bottom: 24px;
+          text-align: left;
         }
 
         .center-container {
@@ -817,6 +1105,12 @@ export default function AccountTransactions() {
           border-radius: 8px;
           margin-bottom: 24px;
           text-align: left;
+        }
+
+        @media (max-width: 768px) {
+          .form-row {
+            grid-template-columns: 1fr;
+          }
         }
       `}</style>
     </div>

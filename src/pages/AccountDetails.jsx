@@ -1,66 +1,103 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import api from "../services/api";
-import { Landmark, Loader2, ArrowLeft, PieChart, Receipt } from "lucide-react";
+import {
+  Landmark,
+  Loader2,
+  ArrowLeft,
+  Receipt,
+  FileBarChart,
+  CheckCircle2,
+} from "lucide-react";
+import {
+  getAccount,
+  consolidateReport,
+  accountTypeLabel,
+} from "../services/accounts";
+import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+
+function today() {
+  return new Date().toISOString().split("T")[0];
+}
+
+function formatCurrency(value) {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  }).format(Number(value) || 0);
+}
+
+function formatDate(dateString) {
+  if (!dateString) return "";
+  const date = new Date(`${dateString}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return dateString;
+  return new Intl.DateTimeFormat("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(date);
+}
+
+function formatReference(reference) {
+  const value = reference ? String(reference) : "";
+  if (value.length !== 4) return value;
+  return `${value.slice(0, 2)}/${value.slice(2)}`;
+}
 
 export default function AccountDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
 
   const [account, setAccount] = useState(null);
-  const [expensesByCategory, setExpensesByCategory] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [success, setSuccess] = useState(null);
+
+  const [report, setReport] = useState(null);
+  const [reportDate, setReportDate] = useState(today);
+  const [consolidating, setConsolidating] = useState(false);
+
+  const handleApiError = useApiErrorHandler(setError);
+
+  const loadAccount = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const data = await getAccount(id);
+      setAccount(data);
+    } catch (err) {
+      handleApiError(err, "Erro ao carregar detalhes da conta. Tente novamente mais tarde.");
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  }, [id, handleApiError]);
 
   useEffect(() => {
-    let isMounted = true;
+    // Mesmo padrão adotado em Categories.jsx: busca inicial em função async no efeito
+    async function fetchAccount() {
+      await loadAccount();
+    }
 
-    // Se já tivermos dados e o ID mudar, resetamos o estado de carregamento
-    // No entanto, como o loading começa como true, só precisamos disparar a busca.
-    
-    api.get(`/api/v1/accounts/${id}`)
-      .then((response) => {
-        if (!isMounted) return;
-        const data = response.data;
+    fetchAccount();
+  }, [loadAccount]);
 
-        let rawAccount = data.account || data;
-        if (rawAccount.attributes) {
-          rawAccount = {
-            id: rawAccount.attributes.id || rawAccount.id,
-            ...rawAccount.attributes,
-          };
-        }
+  const handleConsolidate = async (e) => {
+    e.preventDefault();
+    setConsolidating(true);
+    setError(null);
+    setSuccess(null);
 
-        setAccount(rawAccount);
-        setExpensesByCategory(data.expenses_by_category || data.account_expenses || {});
-        setLoading(false);
-      })
-      .catch((err) => {
-        if (!isMounted) return;
-        setError("Erro ao carregar detalhes da conta. Tente novamente mais tarde.");
-        setLoading(false);
-        console.error(err);
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [id]);
-
-  const formatCurrency = (value) => {
-    return new Intl.NumberFormat("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    }).format(value || 0);
-  };
-
-  const getAccountTypeLabel = (typeValue) => {
-    const types = {
-      "Account::Savings": "Poupança",
-      "Account::Broker": "Investimentos",
-      "Account::Card": "Cartão de Crédito",
-    };
-    return types[typeValue] || typeValue;
+    try {
+      const data = await consolidateReport(id, reportDate);
+      setReport(data);
+      setSuccess("Relatório consolidado com sucesso.");
+      loadAccount();
+    } catch (err) {
+      handleApiError(err, "Erro ao consolidar o relatório. Tente novamente.");
+      console.error(err);
+    } finally {
+      setConsolidating(false);
+    }
   };
 
   if (loading && !account) {
@@ -80,7 +117,10 @@ export default function AccountDetails() {
             <ArrowLeft size={18} />
             <span>Voltar para Contas</span>
           </button>
-          <button className="btn-primary btn-transactions" onClick={() => navigate(`/accounts/${id}/transactions`)}>
+          <button
+            className="btn-primary btn-transactions"
+            onClick={() => navigate(`/accounts/${id}/transactions`)}
+          >
             <Receipt size={18} />
             <span>Ver Transações</span>
           </button>
@@ -88,6 +128,13 @@ export default function AccountDetails() {
       </header>
 
       {error && <div className="error-message">{error}</div>}
+
+      {success && (
+        <div className="success-message">
+          <CheckCircle2 size={18} />
+          <span>{success}</span>
+        </div>
+      )}
 
       {account && (
         <div className="account-details-card">
@@ -97,33 +144,94 @@ export default function AccountDetails() {
             </div>
             <div>
               <h1>{account.name}</h1>
-              <span className="account-type-badge">{getAccountTypeLabel(account.type)}</span>
+              <span className="account-type-badge">
+                {accountTypeLabel(account.account_type || account.type)}
+              </span>
             </div>
           </div>
 
           <div className="account-balance-section">
             <span className="balance-label">Saldo Atual</span>
-            <span className={`balance-amount ${account.balance < 0 ? 'negative' : ''}`}>
+            <span
+              className={`balance-amount ${Number(account.balance) < 0 ? "negative" : ""}`}
+            >
               {formatCurrency(account.balance)}
             </span>
           </div>
 
-          <div className="expenses-section">
+          <div className="report-section">
             <h2>
-              <PieChart size={20} />
-              <span>Despesas por Categoria</span>
+              <FileBarChart size={20} />
+              <span>Relatório do mês</span>
             </h2>
-            {Object.keys(expensesByCategory).length === 0 ? (
-              <p className="no-expenses">Nenhuma despesa registrada nesta conta.</p>
+
+            <form onSubmit={handleConsolidate} className="report-form">
+              <div className="form-group">
+                <label htmlFor="report-date">Data de referência</label>
+                <input
+                  id="report-date"
+                  type="date"
+                  value={reportDate}
+                  onChange={(e) => setReportDate(e.target.value)}
+                  required
+                />
+              </div>
+              <button type="submit" className="btn-primary" disabled={consolidating}>
+                {consolidating ? (
+                  <Loader2 className="animate-spin" size={18} />
+                ) : (
+                  <FileBarChart size={18} />
+                )}
+                <span>Consolidar Relatório</span>
+              </button>
+            </form>
+
+            {report ? (
+              <>
+                <span className="report-reference">
+                  Referência {formatReference(report.reference)}
+                  {report.date ? ` · ${formatDate(report.date)}` : ""}
+                </span>
+                <dl className="report-grid">
+                  <div className="report-item">
+                    <dt>Saldo inicial</dt>
+                    <dd>{formatCurrency(report.initial_account_balance)}</dd>
+                  </div>
+                  <div className="report-item">
+                    <dt>Saldo final</dt>
+                    <dd>{formatCurrency(report.final_account_balance)}</dd>
+                  </div>
+                  <div className="report-item">
+                    <dt>Saldo do mês</dt>
+                    <dd>{formatCurrency(report.month_balance)}</dd>
+                  </div>
+                  <div className="report-item">
+                    <dt>Receitas</dt>
+                    <dd className="positive">{formatCurrency(report.month_income)}</dd>
+                  </div>
+                  <div className="report-item">
+                    <dt>Despesas</dt>
+                    <dd className="negative">{formatCurrency(report.month_expense)}</dd>
+                  </div>
+                  <div className="report-item">
+                    <dt>Investido</dt>
+                    <dd>{formatCurrency(report.month_invested)}</dd>
+                  </div>
+                  <div className="report-item">
+                    <dt>Rendimentos</dt>
+                    <dd>{formatCurrency(report.month_earnings)}</dd>
+                  </div>
+                  <div className="report-item">
+                    <dt>Pagamento de fatura</dt>
+                    <dd>{formatCurrency(report.invoice_payment)}</dd>
+                  </div>
+                </dl>
+              </>
             ) : (
-              <ul className="expenses-list">
-                {Object.entries(expensesByCategory).map(([category, amount]) => (
-                  <li key={category} className="expense-item">
-                    <span className="expense-category">{category}</span>
-                    <span className="expense-amount">{formatCurrency(amount)}</span>
-                  </li>
-                ))}
-              </ul>
+              <p className="no-report">
+                Nenhum relatório consolidado ainda. Escolha a data de referência e clique em
+                &quot;Consolidar Relatório&quot;.
+              </p>
             )}
           </div>
         </div>
@@ -176,6 +284,29 @@ export default function AccountDetails() {
           opacity: 0.9;
         }
 
+        .btn-primary:disabled,
+        .btn-secondary:disabled {
+          opacity: 0.6;
+          cursor: not-allowed;
+        }
+
+        .btn-secondary {
+          background-color: transparent;
+          color: var(--text);
+          border: 1px solid var(--border);
+          padding: 10px 20px;
+          border-radius: 8px;
+          font-size: 16px;
+          font-weight: 500;
+          cursor: pointer;
+          transition: background-color 0.2s;
+        }
+
+        .btn-secondary:hover {
+          background-color: var(--social-bg);
+          color: var(--text-h);
+        }
+
         .account-details-card {
           background-color: var(--bg);
           border: 1px solid var(--border);
@@ -203,6 +334,7 @@ export default function AccountDetails() {
           display: flex;
           align-items: center;
           justify-content: center;
+          flex-shrink: 0;
         }
 
         .account-header-info h1 {
@@ -244,17 +376,22 @@ export default function AccountDetails() {
           font-family: var(--mono);
         }
 
-        .balance-amount.negative {
+        .balance-amount.negative,
+        .negative {
           color: #ff3b3b;
         }
 
-        .expenses-section {
+        .positive {
+          color: #22c55e;
+        }
+
+        .report-section {
           display: flex;
           flex-direction: column;
           gap: 16px;
         }
 
-        .expenses-section h2 {
+        .report-section h2 {
           display: flex;
           align-items: center;
           gap: 8px;
@@ -263,40 +400,93 @@ export default function AccountDetails() {
           color: var(--text-h);
         }
 
-        .no-expenses {
+        .report-form {
+          display: flex;
+          align-items: flex-end;
+          flex-wrap: wrap;
+          gap: 16px;
+        }
+
+        .form-group {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .form-group label {
+          font-size: 14px;
+          font-weight: 500;
+          color: var(--text-h);
+        }
+
+        .form-group input {
+          padding: 12px;
+          border-radius: 8px;
+          border: 1px solid var(--border);
+          background-color: var(--code-bg);
+          color: var(--text-h);
+          font-size: 16px;
+          outline: none;
+          transition: border-color 0.2s;
+        }
+
+        .form-group input:focus {
+          border-color: var(--accent);
+        }
+
+        .report-reference {
+          font-size: 13px;
+          font-weight: 600;
+          text-transform: uppercase;
+          letter-spacing: 0.5px;
+          color: var(--text);
+        }
+
+        .report-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+          gap: 12px;
+          margin: 0;
+        }
+
+        .report-item {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          padding: 16px;
+          border-radius: 8px;
+          background-color: var(--code-bg);
+          border: 1px solid var(--border);
+        }
+
+        .report-item dt {
+          font-size: 13px;
+          color: var(--text);
+        }
+
+        .report-item dd {
+          margin: 0;
+          font-weight: 600;
+          font-family: var(--mono);
+          color: var(--text-h);
+        }
+
+        .no-report {
           color: var(--text);
           font-style: italic;
           margin: 0;
         }
 
-        .expenses-list {
-          list-style: none;
-          padding: 0;
-          margin: 0;
+        .success-message {
           display: flex;
-          flex-direction: column;
-          gap: 12px;
-        }
-
-        .expense-item {
-          display: flex;
-          justify-content: space-between;
           align-items: center;
-          padding: 12px 16px;
-          background-color: var(--code-bg);
+          gap: 8px;
+          background-color: rgba(34, 197, 94, 0.12);
+          color: #22c55e;
+          padding: 16px;
           border-radius: 8px;
-          border: 1px solid var(--border);
-        }
-
-        .expense-category {
-          font-weight: 500;
-          color: var(--text-h);
-        }
-
-        .expense-amount {
-          font-weight: 600;
-          font-family: var(--mono);
-          color: var(--text-h);
+          margin-bottom: 24px;
+          text-align: left;
         }
 
         .center-container {
@@ -325,6 +515,13 @@ export default function AccountDetails() {
           border-radius: 8px;
           margin-bottom: 24px;
           text-align: left;
+        }
+
+        @media (max-width: 768px) {
+          .report-form {
+            flex-direction: column;
+            align-items: stretch;
+          }
         }
       `}</style>
     </div>
