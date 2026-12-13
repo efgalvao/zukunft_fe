@@ -10,6 +10,9 @@ import {
   PieChart,
   CheckCircle2,
   RefreshCw,
+  Wallet,
+  Coins,
+  CreditCard,
 } from "lucide-react";
 import {
   MONTH_OPTIONS,
@@ -19,6 +22,7 @@ import {
 } from "../services/home";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import DonutChart from "../components/DonutChart";
 
 const NOW = new Date();
 const CURRENT_MONTH = NOW.getMonth() + 1;
@@ -47,66 +51,46 @@ function formatSignedPercentage(value) {
   return `${sign}${formatPercentage(parsed)}`;
 }
 
-// Mantém as barras dentro do track quando a API devolve percentuais fora de 0–100.
-function clampPercentage(value) {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return 0;
-  return Math.min(100, Math.max(0, parsed));
-}
-
-function percentOf(value, total) {
-  const parsedValue = Number(value);
-  const parsedTotal = Number(total);
-
-  if (!Number.isFinite(parsedValue) || !Number.isFinite(parsedTotal) || parsedTotal === 0) {
-    return 0;
-  }
-
-  return (parsedValue / parsedTotal) * 100;
-}
-
 function sumTotals(list) {
   return (list ?? []).reduce((total, item) => total + (Number(item.total) || 0), 0);
 }
 
-/** Usa o percentual da API; quando ele vem `null`, calcula sobre o total da lista. */
-function sharePercentage(entry, total) {
-  if (entry.percentage !== null && entry.percentage !== undefined) {
-    return Number(entry.percentage) || 0;
-  }
-
-  return percentOf(entry.total, total);
+/**
+ * Tom de cor de um valor monetário. Zero não é positivo: fica neutro para não
+ * sugerir ganho onde não houve movimento (mesmo critério adotado na Home).
+ */
+function toneClass(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed === 0) return "";
+  return parsed > 0 ? "positive" : "negative";
 }
 
-function VariationItem({ label, value }) {
+/**
+ * Card de variação no padrão da Home (`kpi-delta`): o ícone segue o sinal bruto
+ * e o tom de cor respeita `invert` — em despesas, subir é negativo.
+ */
+function VariationItem({ label, value, invert = false }) {
   const parsed = value === null || value === undefined ? null : Number(value);
   const hasValue = parsed !== null && Number.isFinite(parsed);
-  const isPositive = hasValue && parsed > 0;
-  const isNegative = hasValue && parsed < 0;
-
-  const tone = isPositive ? "positive" : isNegative ? "negative" : "neutral";
+  const tone =
+    !hasValue || parsed === 0 ? "neutral" : (parsed > 0) !== invert ? "positive" : "negative";
+  const Icon = !hasValue || parsed === 0 ? Minus : parsed > 0 ? TrendingUp : TrendingDown;
 
   return (
     <article className="variation-card">
-      <span className="variation-label">{label}</span>
+      <span className="summary-label">
+        <Icon size={16} />
+        <span>{label}</span>
+      </span>
       <span className={`variation-value ${tone}`}>
         {hasValue ? (
-          <>
-            {isPositive ? (
-              <TrendingUp size={16} />
-            ) : isNegative ? (
-              <TrendingDown size={16} />
-            ) : (
-              <Minus size={16} />
-            )}
-            <span>{formatSignedPercentage(parsed)}</span>
-          </>
+          formatSignedPercentage(parsed)
         ) : (
-          <>
-            <Minus size={16} />
-            <span>Sem base de comparação</span>
-          </>
+          <span>Sem base de comparação</span>
         )}
+      </span>
+      <span className="row-meta">
+        {hasValue ? "vs. mês anterior" : "Nenhum período anterior para comparar"}
       </span>
     </article>
   );
@@ -180,6 +164,11 @@ export default function PastSummary() {
   };
 
   const report = data?.summary ?? null;
+  // "Despesas" aqui = débito + cartão, mesma composição do bloco por grupo
+  // (que agora também soma aportes). `expenses_variation` continua só de débito.
+  const expensesTotal = report
+    ? (Number(report.expenses) || 0) + (Number(report.card_expenses) || 0)
+    : 0;
   const categoryData = data?.category_data ?? [];
   const groupData = data?.group_data ?? [];
   const hasContent = Boolean(report);
@@ -266,15 +255,27 @@ export default function PastSummary() {
         </div>
       </section>
 
-      {error && <div className="error-message">{error}</div>}
-      {downloadError && <div className="error-message">{downloadError}</div>}
+      {error ? (
+        <div className="error-message">
+          <span>{error}</span>
+          <button type="button" className="btn-secondary" onClick={() => loadSummary()}>
+            <RefreshCw size={16} />
+            <span>Tentar novamente</span>
+          </button>
+        </div>
+      ) : null}
+      {downloadError ? (
+        <div className="error-message">
+          <span>{downloadError}</span>
+        </div>
+      ) : null}
 
-      {downloadSuccess && (
+      {downloadSuccess ? (
         <div className="success-message">
           <CheckCircle2 size={18} />
           <span>{downloadSuccess}</span>
         </div>
-      )}
+      ) : null}
 
       {loading && !data ? (
         <div className="center-container">
@@ -285,8 +286,11 @@ export default function PastSummary() {
 
       {!loading && !hasContent && !error ? (
         <div className="empty-state">
-          <BarChart3 size={48} opacity={0.2} />
-          <p>Nenhum relatório consolidado para {periodText}.</p>
+          <div className="empty-icon">
+            <BarChart3 size={48} />
+          </div>
+          <h2>Nenhum relatório consolidado</h2>
+          <p>Não há relatório consolidado para {periodText}.</p>
           <p className="empty-text">
             Selecione outro mês/ano ou consolide o relatório do período em uma conta.
           </p>
@@ -295,138 +299,145 @@ export default function PastSummary() {
 
       {hasContent ? (
         <>
+          <h2 className="section-heading">
+            <Wallet size={18} />
+            <span>Mês fechado · {periodText}</span>
+          </h2>
+
           <section className="summary-cards">
             <article className="summary-card">
-              <span className="summary-label">Total</span>
+              <span className="summary-label">
+                <Wallet size={16} />
+                <span>Total</span>
+              </span>
               <span className="summary-value">{formatCurrency(report.total)}</span>
-              <span className="row-meta">Poupança {formatCurrency(report.savings)}</span>
             </article>
 
             <article className="summary-card">
-              <span className="summary-label">Receitas</span>
+              <span className="summary-label">
+                <TrendingUp size={16} />
+                <span>Receitas</span>
+              </span>
               <span className="summary-value positive">{formatCurrency(report.incomes)}</span>
-              <span className="row-meta">
-                Investimentos {formatCurrency(report.investments)}
-              </span>
             </article>
 
             <article className="summary-card">
-              <span className="summary-label">Despesas</span>
-              <span className="summary-value negative">{formatCurrency(report.expenses)}</span>
-              <span className="row-meta">
-                Cartões {formatCurrency(report.card_expenses)}
+              <span className="summary-label">
+                <TrendingDown size={16} />
+                <span>Despesas</span>
               </span>
+              <span className="summary-value negative">{formatCurrency(expensesTotal)}</span>
+              <span className="row-meta">Débito {formatCurrency(report.expenses)}</span>
+              <span className="row-meta">Cartão {formatCurrency(report.card_expenses)}</span>
             </article>
 
             <article className="summary-card">
-              <span className="summary-label">Saldo do mês</span>
-              <span
-                className={`summary-value ${Number(report.balance) < 0 ? "negative" : "positive"}`}
-              >
+              <span className="summary-label">
+                <BarChart3 size={16} />
+                <span>Saldo do mês</span>
+              </span>
+              <span className={`summary-value ${toneClass(report.balance)}`}>
                 {formatCurrency(report.balance)}
               </span>
-              <span className="row-meta">Investido {formatCurrency(report.invested)}</span>
             </article>
 
             <article className="summary-card">
-              <span className="summary-label">Rendimentos</span>
-              <span className="summary-value">{formatCurrency(report.earnings)}</span>
-              <span className="row-meta">Resgatado {formatCurrency(report.redeemed)}</span>
-            </article>
-
-            <article className="summary-card">
-              <span className="summary-label">Pagamento de fatura</span>
-              <span className="summary-value">
-                {formatCurrency(report.invoice_payments)}
+              <span className="summary-label">
+                <Coins size={16} />
+                <span>Investimentos</span>
               </span>
-              <span className="row-meta">Período {periodText}</span>
+              <span className="summary-value">{formatCurrency(report.investments)}</span>
+              <span className="row-meta">
+                Aportado no mês {formatCurrency(report.invested)}
+              </span>
+              <span className="row-meta">Resgatado {formatCurrency(report.redeemed)}</span>
+              <span className="row-meta">Proventos {formatCurrency(report.earnings)}</span>
+            </article>
+
+            <article className="summary-card">
+              <span className="summary-label">
+                <CreditCard size={16} />
+                <span>Uso do cartão</span>
+              </span>
+              <span className="summary-value">{formatCurrency(report.card_expenses)}</span>
+              <span className="row-meta">
+                {data.card_expenses_variation === null ||
+                  data.card_expenses_variation === undefined
+                  ? "Sem base de comparação"
+                  : `Variação vs. mês anterior ${formatSignedPercentage(
+                    data.card_expenses_variation
+                  )}`}
+              </span>
+              <span className="row-meta">
+                Fatura paga {formatCurrency(report.invoice_payments)}
+              </span>
             </article>
           </section>
+
+          <h2 className="section-heading">
+            <TrendingUp size={18} />
+            <span>Variação vs. mês anterior</span>
+          </h2>
 
           <section className="variations">
-            <VariationItem label="Variação de despesas" value={data.expenses_variation} />
+            <VariationItem label="Receitas" value={data.incomes_variation} />
+            <VariationItem label="Despesas (débito)" value={data.expenses_variation} invert />
             <VariationItem
-              label="Variação de despesas em cartões"
+              label="Despesas em cartões"
               value={data.card_expenses_variation}
+              invert
             />
-            <VariationItem label="Variação de receitas" value={data.incomes_variation} />
-            <VariationItem label="Variação de investimentos" value={data.invested_variation} />
+            <VariationItem label="Investimentos" value={data.invested_variation} />
           </section>
+
+          <h2 className="section-heading">
+            <PieChart size={18} />
+            <span>Despesas no período</span>
+          </h2>
+
+          <div className="panels-grid">
+            <section className="panel">
+              <h2>
+                <PieChart size={20} />
+                <span>Por categoria</span>
+              </h2>
+              <p className="panel-subtitle">
+                Total {formatCurrency(categoryTotal)} · {categoryData.length} categoria(s)
+              </p>
+              <DonutChart
+                segments={categoryData.map((entry) => ({
+                  key: entry.name,
+                  label: entry.name,
+                  value: entry.total,
+                }))}
+                centerLabel="Categorias"
+                centerValue={formatCurrency(categoryTotal)}
+                emptyMessage="Nenhuma despesa por categoria no período."
+              />
+            </section>
+
+            <section className="panel">
+              <h2>
+                <BarChart3 size={20} />
+                <span>Por grupo</span>
+              </h2>
+              <p className="panel-subtitle">
+                Total {formatCurrency(groupTotal)} (débito + cartão + aportes) ·{" "}
+                {groupData.length} grupo(s)
+              </p>
+              <DonutChart
+                segments={groupData.map((entry) => ({
+                  key: entry.name,
+                  label: entry.name,
+                  value: entry.total,
+                }))}
+                centerLabel="Grupos"
+                centerValue={formatCurrency(groupTotal)}
+                emptyMessage="Nenhuma despesa por grupo no período."
+              />
+            </section>
+          </div>
         </>
-      ) : null}
-
-      {hasContent ? (
-        <div className="panels-grid">
-          <section className="panel">
-            <h2>
-              <PieChart size={20} />
-              <span>Despesas por categoria</span>
-            </h2>
-            <p className="panel-subtitle">Total: {formatCurrency(categoryTotal)}</p>
-
-            {categoryData.length === 0 ? (
-              <p className="empty-text">Nenhuma despesa por categoria no período.</p>
-            ) : (
-              <ul className="share-list">
-                {categoryData.map((entry) => {
-                  const percentage = sharePercentage(entry, categoryTotal);
-
-                  return (
-                    <li key={entry.name} className="share-row">
-                      <div className="share-head">
-                        <span>{entry.name}</span>
-                        <span className="share-value">
-                          {formatCurrency(entry.total)} · {formatPercentage(percentage)}
-                        </span>
-                      </div>
-                      <div className="progress-track">
-                        <div
-                          className="progress-bar"
-                          style={{ width: `${clampPercentage(percentage)}%` }}
-                        />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-
-          <section className="panel">
-            <h2>
-              <BarChart3 size={20} />
-              <span>Despesas por grupo</span>
-            </h2>
-            <p className="panel-subtitle">Total: {formatCurrency(groupTotal)}</p>
-
-            {groupData.length === 0 ? (
-              <p className="empty-text">Nenhuma despesa por grupo no período.</p>
-            ) : (
-              <ul className="share-list">
-                {groupData.map((entry) => {
-                  const percentage = sharePercentage(entry, groupTotal);
-
-                  return (
-                    <li key={entry.name} className="share-row">
-                      <div className="share-head">
-                        <span>{entry.name}</span>
-                        <span className="share-value">
-                          {formatCurrency(entry.total)} · {formatPercentage(percentage)}
-                        </span>
-                      </div>
-                      <div className="progress-track">
-                        <div
-                          className="progress-bar"
-                          style={{ width: `${clampPercentage(percentage)}%` }}
-                        />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-        </div>
       ) : null}
 
       <style>{pageStyles}</style>
@@ -580,11 +591,29 @@ const pageStyles = `
     color: var(--text-h);
   }
 
+  .section-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 32px 0 16px 0;
+    font-size: 14px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text);
+    text-align: left;
+  }
+
+  .section-heading svg {
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+
   .summary-cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 16px;
-    margin-bottom: 20px;
+    margin-bottom: 24px;
   }
 
   .summary-card {
@@ -600,6 +629,9 @@ const pageStyles = `
   }
 
   .summary-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     font-size: 13px;
     text-transform: uppercase;
     letter-spacing: 0.5px;
@@ -628,7 +660,7 @@ const pageStyles = `
 
   .variations {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 16px;
     margin-bottom: 20px;
   }
@@ -637,16 +669,12 @@ const pageStyles = `
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 16px 18px;
-    background-color: var(--code-bg);
+    padding: 20px;
+    background-color: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 14px;
     text-align: left;
-  }
-
-  .variation-label {
-    font-size: 13px;
-    color: var(--text);
+    box-shadow: var(--shadow);
   }
 
   .variation-value {
@@ -654,7 +682,7 @@ const pageStyles = `
     align-items: center;
     gap: 6px;
     font-family: var(--mono);
-    font-size: 18px;
+    font-size: 22px;
     font-weight: 600;
     color: var(--text-h);
   }
@@ -689,12 +717,16 @@ const pageStyles = `
     margin-bottom: 20px;
   }
 
+  .panels-grid .panel {
+    margin-bottom: 0;
+  }
+
   .panel h2 {
     display: flex;
     align-items: center;
     gap: 10px;
     font-size: 18px;
-    margin: 0 0 12px 0;
+    margin: 0 0 16px 0;
   }
 
   .panel h2 svg {
@@ -704,55 +736,7 @@ const pageStyles = `
   .panel-subtitle {
     font-size: 13px;
     color: var(--text);
-    margin: 0 0 16px 0;
-  }
-
-  .share-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .share-row {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .share-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-    font-size: 14px;
-    color: var(--text-h);
-  }
-
-  .share-value {
-    font-family: var(--mono);
-    font-size: 13px;
-    color: var(--text);
-  }
-
-  .progress-track {
-    position: relative;
-    height: 8px;
-    width: 100%;
-    border-radius: 999px;
-    background-color: var(--social-bg);
-    border: 1px solid var(--border);
-    overflow: hidden;
-  }
-
-  .progress-bar {
-    height: 100%;
-    border-radius: 999px;
-    background-color: var(--accent);
-    transition: width 0.3s ease-out;
+    margin: -8px 0 16px 0;
   }
 
   .empty-state {
@@ -769,6 +753,21 @@ const pageStyles = `
     text-align: center;
   }
 
+  .empty-state h2 {
+    margin: 0;
+    font-size: 18px;
+    color: var(--text-h);
+  }
+
+  .empty-state p {
+    margin: 0;
+    font-size: 14px;
+  }
+
+  .empty-icon {
+    color: var(--text);
+  }
+
   .empty-text {
     font-size: 14px;
     color: var(--text);
@@ -776,12 +775,22 @@ const pageStyles = `
   }
 
   .error-message {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
     background-color: rgba(255, 59, 59, 0.1);
     color: #ff3b3b;
     padding: 16px;
     border-radius: 8px;
     margin-bottom: 24px;
     text-align: left;
+  }
+
+  .error-message .btn-secondary {
+    color: inherit;
+    border-color: currentColor;
   }
 
   .success-message {
@@ -816,6 +825,42 @@ const pageStyles = `
     }
     to {
       transform: rotate(360deg);
+    }
+  }
+
+  @media (max-width: 1024px) {
+    .summary-cards {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 640px) {
+    .page-container {
+      padding: 24px 16px;
+    }
+
+    .header-title h1 {
+      font-size: 24px;
+    }
+
+    .header-title p {
+      font-size: 14px;
+    }
+
+    .section-heading {
+      margin-top: 28px;
+    }
+
+    .summary-value {
+      font-size: 22px;
+    }
+
+    .summary-cards {
+      grid-template-columns: 1fr;
+    }
+
+    .panel {
+      padding: 18px;
     }
   }
 `;

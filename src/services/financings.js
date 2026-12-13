@@ -29,6 +29,24 @@ export const PAYMENT_MONEY_FIELD_LABELS = {
 };
 
 /**
+ * A correção monetária não é desembolsada pelo usuário: o banco soma esse valor ao
+ * saldo devedor. Por isso ela fica de fora dos totais (pagamento e total pago).
+ */
+export const PAYMENT_TOTAL_FIELDS = PAYMENT_MONEY_FIELDS.filter(
+  (field) => field !== "monetary_correction"
+);
+
+/**
+ * Soma dos valores efetivamente pagos em um pagamento (sem `monetary_correction`).
+ */
+export function paymentTotal(payment) {
+  return PAYMENT_TOTAL_FIELDS.reduce((total, field) => {
+    const amount = Number(payment?.[field]);
+    return Number.isFinite(amount) ? total + amount : total;
+  }, 0);
+}
+
+/**
  * Converte um valor digitado no formulário para o formato do contrato (`"1500.00"`).
  * Valores vazios/inválidos caem no default `"0.00"`.
  */
@@ -262,13 +280,8 @@ export function paymentsSummary(payments, installments = 0) {
   const totalFees = sumMoney(list, "fees");
   const totalAdjustment = sumMoney(list, "adjustment");
   const totalMonetaryCorrection = sumMoney(list, "monetary_correction");
-  const totalPaid =
-    totalAmortized +
-    totalInterest +
-    totalInsurance +
-    totalFees +
-    totalAdjustment +
-    totalMonetaryCorrection;
+  // `monetary_correction` não entra no total pago: o banco soma esse valor ao saldo devedor.
+  const totalPaid = list.reduce((total, payment) => total + paymentTotal(payment), 0);
 
   const sorted = sortPaymentsByDateDesc(list);
 

@@ -86,6 +86,56 @@ function normalizeTotalsHash(hash) {
   }));
 }
 
+/**
+ * `expenses_summary` (dashboard) detalha a composição das despesas do mês:
+ * `debit + card` formam `total`; `invested` são os aportes com grupo e
+ * `groups_total` é a base do bloco "Por grupo · real × meta"
+ * (débito + cartão + aportes). Quando a API ainda não envia o campo, derivamos
+ * de `user_report` + `Total` de `expenses_by_group` para não zerar a tela.
+ */
+function normalizeExpensesSummary(source, report, groupsTotal) {
+  if (source && typeof source === "object") {
+    return {
+      debit: source.debit ?? "0.00",
+      card: source.card ?? "0.00",
+      total: source.total ?? "0.00",
+      invested: source.invested ?? "0.00",
+      groups_total: source.groups_total ?? groupsTotal ?? "0.00",
+    };
+  }
+
+  const debit = Number(report?.expenses ?? 0) || 0;
+  const card = Number(report?.card_expenses ?? 0) || 0;
+
+  return {
+    debit: report?.expenses ?? "0.00",
+    card: report?.card_expenses ?? "0.00",
+    total: (debit + card).toFixed(2),
+    invested: report?.invested ?? "0.00",
+    groups_total: groupsTotal ?? "0.00",
+  };
+}
+
+/**
+ * `expenses_by_group_detail` → `{ grupo: { debit, card, invested, total } }`.
+ * Preserva as chaves da API (inclusive `Total`) para o detalhamento por grupo.
+ */
+function normalizeGroupDetail(hash) {
+  if (!hash || typeof hash !== "object") return {};
+
+  return Object.fromEntries(
+    Object.entries(hash).map(([name, entry]) => [
+      name,
+      {
+        debit: entry?.debit ?? "0.00",
+        card: entry?.card ?? "0.00",
+        invested: entry?.invested ?? "0.00",
+        total: entry?.total ?? "0.00",
+      },
+    ])
+  );
+}
+
 /** Lista `[{ name, total, percentage }]` (percentual `null` quando não houver base). */
 function normalizeShares(list) {
   return toArray(list).map((item) => ({
@@ -181,9 +231,11 @@ export async function getSummary() {
   const response = await api.get(SUMMARY_PATH);
   const data = response.data?.data ?? response.data ?? {};
   const expenseByCategory = data.expense_by_category ?? {};
+  const report = normalizeReport(data.user_report);
+  const expensesByGroup = normalizeTotalsHash(data.expenses_by_group);
 
   return {
-    user_report: normalizeReport(data.user_report),
+    user_report: report,
     past_reports: toArray(data.past_reports).map(normalizeReport).filter(Boolean),
     past_reports_chart_data: data.past_reports_chart_data ?? null,
     accounts: toArray(data.accounts).map(normalizeAccountEntry),
@@ -195,7 +247,13 @@ export async function getSummary() {
     incomes_by_category: {
       incomes: normalizeTotalsHash(data.incomes_by_category?.incomes),
     },
-    expenses_by_group: normalizeTotalsHash(data.expenses_by_group),
+    expenses_by_group: expensesByGroup,
+    expenses_summary: normalizeExpensesSummary(
+      data.expenses_summary,
+      report,
+      expensesByGroup.find((entry) => entry.name === "Total")?.total
+    ),
+    expenses_by_group_detail: normalizeGroupDetail(data.expenses_by_group_detail),
     ideal_expenses_data: normalizeTotalsHash(data.ideal_expenses_data),
     investments_by_bucket: Object.entries(data.investments_by_bucket ?? {}).map(
       ([name, bucket]) => normalizeBucketEntry(name, bucket)

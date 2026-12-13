@@ -18,6 +18,7 @@ import {
   deletePayment,
   paymentsSummary,
   sortPaymentsByDateDesc,
+  paymentTotal,
   PAYMENT_MONEY_FIELDS,
   PAYMENT_MONEY_FIELD_LABELS,
 } from "../services/financings";
@@ -58,13 +59,6 @@ function emptyPayment() {
     adjustment: "0.00",
     monetary_correction: "0.00",
   };
-}
-
-function paymentTotal(payment) {
-  return PAYMENT_MONEY_FIELDS.reduce((total, field) => {
-    const amount = Number(payment?.[field]);
-    return Number.isFinite(amount) ? total + amount : total;
-  }, 0);
 }
 
 export default function FinancingDetails() {
@@ -393,6 +387,11 @@ export default function FinancingDetails() {
               </div>
             </div>
 
+            <p className="summary-hint">
+              O total pago não inclui a correção monetária ({formatCurrency(summary.totalMonetaryCorrection)}),
+              que é somada ao saldo devedor pelo banco.
+            </p>
+
             <div className="progress-block">
               <div className="progress-label">
                 <span>Progresso do financiamento</span>
@@ -482,6 +481,12 @@ export default function FinancingDetails() {
                           {formatCurrency(paymentTotal(payment))}
                         </span>
                       </div>
+                      {Number(payment.monetary_correction) > 0 && (
+                        <p className="payment-total-hint">
+                          A correção monetária não entra no total: o banco soma esse valor ao saldo
+                          devedor.
+                        </p>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -817,6 +822,12 @@ export default function FinancingDetails() {
           font-family: var(--mono);
         }
 
+        .summary-hint {
+          margin: 12px 0 0;
+          font-size: 13px;
+          color: var(--text);
+        }
+
         .progress-block {
           display: flex;
           flex-direction: column;
@@ -954,6 +965,13 @@ export default function FinancingDetails() {
         .payment-amount-total .payment-amount-value {
           font-weight: 700;
           color: var(--accent);
+        }
+
+        .payment-total-hint {
+          grid-column: 1 / -1;
+          margin: 0;
+          font-size: 12px;
+          color: var(--text);
         }
 
         .payment-form-section {

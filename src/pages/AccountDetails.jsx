@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Landmark,
@@ -9,18 +9,56 @@ import {
   Receipt,
   FileBarChart,
   CheckCircle2,
+  RefreshCw,
+  History,
+  TrendingUp,
 } from "lucide-react";
 import {
   getAccount,
   getAccounts,
   consolidateReport,
+  getCurrentAccountReport,
+  getAccountReports,
   accountTypeLabel,
 } from "../services/accounts";
 import TransferForm from "../components/TransferForm";
+import LineChart from "../components/LineChart";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+
+const MONTH_LABELS = [
+  "jan",
+  "fev",
+  "mar",
+  "abr",
+  "mai",
+  "jun",
+  "jul",
+  "ago",
+  "set",
+  "out",
+  "nov",
+  "dez",
+];
+
+// Meses exibidos na tabela/gráfico de histórico — mesmo recorte do organizer_v2
+// (`AccountReportRepository.past_reports(id, 6)`).
+const PAST_MONTHS_LIMIT = 6;
 
 function today() {
   return new Date().toISOString().split("T")[0];
+}
+
+function parseReportDate(dateString) {
+  if (!dateString) return null;
+  const date = new Date(`${dateString}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function formatMonthLabel(dateString) {
+  const date = parseReportDate(dateString);
+  if (!date) return "—";
+
+  return `${MONTH_LABELS[date.getMonth()]}/${String(date.getFullYear()).slice(2)}`;
 }
 
 function formatCurrency(value) {
@@ -32,8 +70,8 @@ function formatCurrency(value) {
 
 function formatDate(dateString) {
   if (!dateString) return "";
-  const date = new Date(`${dateString}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return dateString;
+  const date = parseReportDate(dateString);
+  if (!date) return dateString;
   return new Intl.DateTimeFormat("pt-BR", {
     day: "2-digit",
     month: "2-digit",
@@ -42,10 +80,14 @@ function formatDate(dateString) {
 }
 
 function formatReference(reference) {
-  const value = reference ? String(reference) : "";
+  if (reference === null || reference === undefined || reference === "") return "";
+  // A API expõe `reference` como inteiro (ex.: 223 = 02/2023), então completamos
+  // com zero à esquerda antes de formatar como MM/AA.
+  const value = String(reference).padStart(4, "0");
   if (value.length !== 4) return value;
   return `${value.slice(0, 2)}/${value.slice(2)}`;
 }
+
 
 export default function AccountDetails() {
   const { id } = useParams();
@@ -59,10 +101,21 @@ export default function AccountDetails() {
   const [isTransferring, setIsTransferring] = useState(false);
 
   const [report, setReport] = useState(null);
+  const [pastReports, setPastReports] = useState([]);
   const [reportDate, setReportDate] = useState(today);
   const [consolidating, setConsolidating] = useState(false);
+  const [reportLoading, setReportLoading] = useState(true);
+  const [reportError, setReportError] = useState(null);
+  // Limite do "mês corrente" calculado uma única vez (evita chamada impura no render).
+  const [currentMonthStart] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
 
   const handleApiError = useApiErrorHandler(setError);
+  // Erros do relatório ficam em um estado próprio para não derrubar o cabeçalho
+  // da conta, mas mantendo o mesmo tratamento de 401 (`signOut` + /login).
+  const handleReportError = useApiErrorHandler(setReportError);
 
   const loadAccount = useCallback(async () => {
     try {
@@ -88,14 +141,44 @@ export default function AccountDetails() {
     }
   }, [handleApiError]);
 
+  /**
+   * Relatório do mês corrente + histórico da conta (últimos 12 meses).
+   * `silent` evita piscar o skeleton em recarregamentos disparados por ações.
+   */
+  const loadReports = useCallback(
+    async ({ silent = false } = {}) => {
+      try {
+        if (!silent) setReportLoading(true);
+        setReportError(null);
+
+        const [currentReport, history] = await Promise.all([
+          getCurrentAccountReport(id),
+          getAccountReports(id),
+        ]);
+
+        setReport(currentReport);
+        setPastReports(history);
+      } catch (err) {
+        handleReportError(
+          err,
+          "Erro ao carregar o relatório da conta. Tente novamente mais tarde."
+        );
+        console.error(err);
+      } finally {
+        setReportLoading(false);
+      }
+    },
+    [id, handleReportError]
+  );
+
   useEffect(() => {
     // Mesmo padrão adotado em Categories.jsx: busca inicial em função async no efeito
     async function fetchData() {
-      await Promise.all([loadAccount(), loadAccounts()]);
+      await Promise.all([loadAccount(), loadAccounts(), loadReports()]);
     }
 
     fetchData();
-  }, [loadAccount, loadAccounts]);
+  }, [loadAccount, loadAccounts, loadReports]);
 
   const handleTransferSuccess = async (created, submitted) => {
     const transferenceDate = created?.date ?? submitted.date;
@@ -109,7 +192,7 @@ export default function AccountDetails() {
     setIsTransferring(false);
 
     // Recarrega a conta (saldo atualizado) e as demais contas usadas no formulário.
-    await Promise.all([loadAccount(), loadAccounts()]);
+    await Promise.all([loadAccount(), loadAccounts(), loadReports({ silent: true })]);
   };
 
   const handleConsolidate = async (e) => {
@@ -122,7 +205,9 @@ export default function AccountDetails() {
       const data = await consolidateReport(id, reportDate);
       setReport(data);
       setSuccess("Relatório consolidado com sucesso.");
-      loadAccount();
+
+      // O saldo da conta e o histórico mudam junto com a consolidação.
+      await Promise.all([loadAccount(), loadReports({ silent: true })]);
     } catch (err) {
       handleApiError(err, "Erro ao consolidar o relatório. Tente novamente.");
       console.error(err);
@@ -130,6 +215,68 @@ export default function AccountDetails() {
       setConsolidating(false);
     }
   };
+
+  /**
+   * Histórico exibido na tela: meses anteriores ao corrente, do mais recente para
+   * o mais antigo (mesmo recorte do `_past_month_reports.html.erb` do legado).
+   */
+  const previousMonths = useMemo(() => {
+    return pastReports
+      .filter((item) => {
+        const date = parseReportDate(item.date);
+        return date ? date < currentMonthStart : false;
+      })
+      .sort((a, b) => (a.date < b.date ? 1 : -1))
+      .slice(0, PAST_MONTHS_LIMIT);
+  }, [pastReports, currentMonthStart]);
+
+  /**
+   * Séries do gráfico (ordem cronológica, mesmos 6 meses da tabela). Usa as
+   * métricas do legado — `incomes`, `expenses`, `invested` e `balances`
+   * (plural, como `Reports::CreatePastReportsChartData` retorna).
+   */
+  const chartSeries = useMemo(() => {
+    const chronological = [...previousMonths].reverse();
+
+    return [
+      {
+        key: "income",
+        label: "Receitas",
+        color: "#22c55e",
+        points: chronological.map((item) => ({
+          label: formatMonthLabel(item.date),
+          value: item.month_income,
+        })),
+      },
+      {
+        key: "expense",
+        label: "Despesas",
+        color: "#ff3b3b",
+        points: chronological.map((item) => ({
+          label: formatMonthLabel(item.date),
+          value: item.month_expense,
+        })),
+      },
+      {
+        key: "invested",
+        label: "Aportado",
+        color: "#f59e0b",
+        points: chronological.map((item) => ({
+          label: formatMonthLabel(item.date),
+          value: item.month_invested,
+        })),
+      },
+      {
+        key: "balance",
+        label: "Saldo",
+        color: "var(--accent)",
+        points: chronological.map((item) => ({
+          label: formatMonthLabel(item.date),
+          value: item.month_balance,
+        })),
+      },
+    ];
+  }, [previousMonths]);
 
   if (loading && !account) {
     return (
@@ -210,50 +357,52 @@ export default function AccountDetails() {
           </div>
 
           <div className="report-section">
-            <h2>
-              <FileBarChart size={20} />
-              <span>Relatório do mês</span>
-            </h2>
+            <div className="report-section-header">
+              <h2>
+                <FileBarChart size={20} />
+                <span>Relatório do mês</span>
+              </h2>
 
-            <form onSubmit={handleConsolidate} className="report-form">
-              <div className="form-group">
-                <label htmlFor="report-date">Data de referência</label>
-                <input
-                  id="report-date"
-                  type="date"
-                  value={reportDate}
-                  onChange={(e) => setReportDate(e.target.value)}
-                  required
-                />
-              </div>
-              <button type="submit" className="btn-primary" disabled={consolidating}>
-                {consolidating ? (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => loadReports()}
+                disabled={reportLoading}
+              >
+                {reportLoading ? (
                   <Loader2 className="animate-spin" size={18} />
                 ) : (
-                  <FileBarChart size={18} />
+                  <RefreshCw size={18} />
                 )}
-                <span>Consolidar Relatório</span>
+                <span>Atualizar</span>
               </button>
-            </form>
+            </div>
 
-            {report ? (
+            {reportError && (
+              <div className="error-message">
+                <span>{reportError}</span>
+                <button type="button" className="btn-link" onClick={() => loadReports()}>
+                  Tentar novamente
+                </button>
+              </div>
+            )}
+
+            {reportLoading && !report ? (
+              <div className="report-loading">
+                <Loader2 className="animate-spin" size={20} />
+                <span>Carregando relatório...</span>
+              </div>
+            ) : report ? (
               <>
                 <span className="report-reference">
                   Referência {formatReference(report.reference)}
-                  {report.date ? ` · ${formatDate(report.date)}` : ""}
+                  {report.date ? ` · Relatório de ${formatDate(report.date)}` : ""}
                 </span>
+
                 <dl className="report-grid">
                   <div className="report-item">
                     <dt>Saldo inicial</dt>
                     <dd>{formatCurrency(report.initial_account_balance)}</dd>
-                  </div>
-                  <div className="report-item">
-                    <dt>Saldo final</dt>
-                    <dd>{formatCurrency(report.final_account_balance)}</dd>
-                  </div>
-                  <div className="report-item">
-                    <dt>Saldo do mês</dt>
-                    <dd>{formatCurrency(report.month_balance)}</dd>
                   </div>
                   <div className="report-item">
                     <dt>Receitas</dt>
@@ -264,24 +413,135 @@ export default function AccountDetails() {
                     <dd className="negative">{formatCurrency(report.month_expense)}</dd>
                   </div>
                   <div className="report-item">
-                    <dt>Investido</dt>
-                    <dd>{formatCurrency(report.month_invested)}</dd>
-                  </div>
-                  <div className="report-item">
-                    <dt>Rendimentos</dt>
-                    <dd>{formatCurrency(report.month_earnings)}</dd>
-                  </div>
-                  <div className="report-item">
                     <dt>Pagamento de fatura</dt>
                     <dd>{formatCurrency(report.invoice_payment)}</dd>
                   </div>
+                  <div className="report-item">
+                    <dt>Aportado</dt>
+                    <dd>{formatCurrency(report.month_invested)}</dd>
+                  </div>
+                  <div className="report-item">
+                    <dt>Saldo do mês</dt>
+                    <dd className={Number(report.month_balance) < 0 ? "negative" : "positive"}>
+                      {formatCurrency(report.month_balance)}
+                    </dd>
+                  </div>
+                  <div className="report-item">
+                    <dt>Saldo da conta</dt>
+                    <dd>{formatCurrency(report.final_account_balance)}</dd>
+                  </div>
+                  {Number(report.month_earnings) !== 0 && (
+                    <div className="report-item">
+                      <dt>Rendimentos</dt>
+                      <dd>{formatCurrency(report.month_earnings)}</dd>
+                    </div>
+                  )}
                 </dl>
               </>
             ) : (
               <p className="no-report">
-                Nenhum relatório consolidado ainda. Escolha a data de referência e clique em
-                &quot;Consolidar Relatório&quot;.
+                Nenhum relatório consolidado ainda. Use &quot;Consolidar relatório&quot; para gerar
+                o mês de referência.
               </p>
+            )}
+
+            <form onSubmit={handleConsolidate} className="report-form report-form-secondary">
+              <div className="form-group">
+                <label htmlFor="report-date">Consolidar a partir de</label>
+                <input
+                  id="report-date"
+                  type="date"
+                  value={reportDate}
+                  onChange={(e) => setReportDate(e.target.value)}
+                  required
+                />
+              </div>
+              <button type="submit" className="btn-secondary" disabled={consolidating}>
+                {consolidating ? (
+                  <Loader2 className="animate-spin" size={18} />
+                ) : (
+                  <FileBarChart size={18} />
+                )}
+                <span>Consolidar relatório</span>
+              </button>
+            </form>
+          </div>
+
+          <div className="report-section">
+            <div className="report-section-header">
+              <h2>
+                <History size={20} />
+                <span>Meses anteriores</span>
+              </h2>
+              <span className="report-section-hint">
+                Últimos {PAST_MONTHS_LIMIT} meses consolidados
+              </span>
+            </div>
+
+            {reportLoading && previousMonths.length === 0 ? (
+              <div className="report-loading">
+                <Loader2 className="animate-spin" size={20} />
+                <span>Carregando histórico...</span>
+              </div>
+            ) : previousMonths.length === 0 ? (
+              <p className="no-report">Sem histórico de meses anteriores para esta conta.</p>
+            ) : (
+              <div className="report-table-wrapper">
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Data</th>
+                      <th scope="col">Receitas</th>
+                      <th scope="col">Despesas</th>
+                      <th scope="col">Pagamento de fatura</th>
+                      <th scope="col">Aportado</th>
+                      <th scope="col">Saldo</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {previousMonths.map((item) => (
+                      <tr key={item.id ?? `${item.reference}-${item.date}`}>
+                        <td title={formatDate(item.date)}>{formatMonthLabel(item.date)}</td>
+                        <td className="positive">{formatCurrency(item.month_income)}</td>
+                        <td className="negative">{formatCurrency(item.month_expense)}</td>
+                        <td>{formatCurrency(item.invoice_payment)}</td>
+                        <td>{formatCurrency(item.month_invested)}</td>
+                        <td className={Number(item.month_balance) < 0 ? "negative" : ""}>
+                          {formatCurrency(item.month_balance)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="report-section">
+            <div className="report-section-header">
+              <h2>
+                <TrendingUp size={20} />
+                <span>Evolução mensal</span>
+              </h2>
+            </div>
+
+            {reportLoading && previousMonths.length === 0 ? (
+              <div className="report-loading">
+                <Loader2 className="animate-spin" size={20} />
+                <span>Carregando gráfico...</span>
+              </div>
+            ) : (
+              <>
+                <LineChart
+                  series={chartSeries}
+                  emptyMessage="Sem histórico de meses anteriores para montar o gráfico."
+                />
+                {previousMonths.length === 1 && (
+                  <p className="report-section-hint">
+                    Histórico disponível a partir de {formatMonthLabel(previousMonths[0].date)}.
+                  </p>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -465,6 +725,101 @@ export default function AccountDetails() {
           color: var(--text-h);
         }
 
+        .report-section-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 12px;
+        }
+
+        .report-section-hint {
+          font-size: 13px;
+          color: var(--text);
+        }
+
+        .report-loading {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 16px;
+          border-radius: 8px;
+          background-color: var(--code-bg);
+          border: 1px solid var(--border);
+          color: var(--text);
+        }
+
+        .report-table-wrapper {
+          overflow-x: auto;
+          border: 1px solid var(--border);
+          border-radius: 8px;
+        }
+
+        .report-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 14px;
+        }
+
+        .report-table th,
+        .report-table td {
+          padding: 12px 16px;
+          text-align: right;
+          white-space: nowrap;
+          border-bottom: 1px solid var(--border);
+        }
+
+        .report-table th:first-child,
+        .report-table td:first-child {
+          text-align: left;
+        }
+
+        .report-table thead th {
+          font-size: 12px;
+          font-weight: 600;
+          text-transform: uppercase;
+          letter-spacing: 0.5px;
+          color: var(--text);
+          background-color: var(--social-bg);
+        }
+
+        .report-table tbody td {
+          color: var(--text-h);
+          font-family: var(--mono);
+        }
+
+        .report-table tbody tr:last-child td {
+          border-bottom: none;
+        }
+
+        .report-table td.positive {
+          color: #22c55e;
+        }
+
+        .report-table td.negative {
+          color: #ff3b3b;
+        }
+
+        .report-form-secondary {
+          border-top: 1px solid var(--border);
+          padding-top: 16px;
+        }
+
+        .btn-link {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          margin-left: 12px;
+          padding: 0;
+          border: none;
+          background: none;
+          color: inherit;
+          font-size: 14px;
+          font-weight: 600;
+          text-decoration: underline;
+          cursor: pointer;
+        }
+
         .report-form {
           display: flex;
           align-items: flex-end;
@@ -534,6 +889,15 @@ export default function AccountDetails() {
           font-weight: 600;
           font-family: var(--mono);
           color: var(--text-h);
+        }
+
+        /* Especificidade maior que a regra base de .report-item dd. */
+        .report-item dd.positive {
+          color: #22c55e;
+        }
+
+        .report-item dd.negative {
+          color: #ff3b3b;
         }
 
         .no-report {

@@ -251,7 +251,7 @@ export default function PortfolioTargets() {
             </div>
 
             <div className="class-values">
-              <div className="class-value">
+              <div className="class-value class-value-wide">
                 <span className="summary-label">Valor alocado</span>
                 <span className="class-value-number">
                   {formatCurrency(assetClass.total_value)}
@@ -548,14 +548,19 @@ export default function PortfolioTargets() {
 
         .class-values {
           display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
-          gap: 12px;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 12px 20px;
         }
 
         .class-value {
           display: flex;
           flex-direction: column;
-          gap: 2px;
+          gap: 4px;
+          min-width: 0; /* impede que o conteúdo force overflow da coluna */
+        }
+
+        .class-value-wide {
+          grid-column: 1 / -1; /* valor monetário ocupa a linha inteira */
         }
 
         .class-value-number {
@@ -563,6 +568,7 @@ export default function PortfolioTargets() {
           font-weight: 600;
           color: var(--text-h);
           font-family: var(--mono);
+          white-space: nowrap; /* valor em R$ não quebra nem encosta no adjacente */
         }
 
         .progress-track {

@@ -45,6 +45,7 @@ function normalizeReport(data) {
   const attributes = resource.attributes ?? resource;
 
   return {
+    id: resource.id ?? data.id ?? null,
     reference: attributes.reference ?? null,
     date: attributes.date ?? null,
     initial_account_balance: attributes.initial_account_balance ?? "0.00",
@@ -105,3 +106,43 @@ export async function consolidateReport(id, date) {
   );
   return normalizeReport(response.data);
 }
+
+function extractReportList(data) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.data)) return data.data;
+  if (Array.isArray(data?.account_reports)) return data.account_reports;
+  return [];
+}
+
+/**
+ * Relatório do mês corrente da conta. A API cria um relatório zerado quando a
+ * conta ainda não possui um no mês, então a tela de detalhes sempre tem o que
+ * exibir na primeira abertura.
+ */
+export async function getCurrentAccountReport(id) {
+  const response = await api.get(`${ACCOUNTS_PATH}/${id}/current_account_report`);
+  return normalizeReport(response.data);
+}
+
+/** Relatório de um mês específico (mês de referência de `startDate`). */
+export async function getAccountReport(id, startDate) {
+  const response = await api.get(`${ACCOUNTS_PATH}/${id}/account_report`, {
+    params: startDate ? { start_date: startDate } : undefined,
+  });
+  return normalizeReport(response.data);
+}
+
+/**
+ * Relatórios da conta no período (ordem cronológica). Sem período, a API
+ * devolve os últimos 12 meses.
+ */
+export async function getAccountReports(id, { startDate, endDate } = {}) {
+  const params = {};
+
+  if (startDate) params.start_date = startDate;
+  if (endDate) params.end_date = endDate;
+
+  const response = await api.get(`${ACCOUNTS_PATH}/${id}/account_reports`, { params });
+  return extractReportList(response.data).map(normalizeReport).filter(Boolean);
+}
+
