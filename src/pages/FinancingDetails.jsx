@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   HandCoins,
@@ -79,6 +79,9 @@ export default function FinancingDetails() {
   const [formErrors, setFormErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
 
+  // Mantém o formulário visível ao abrir (a lista pode ter muitos pagamentos)
+  const formRef = useRef(null);
+
   // Exclusão (carregamento por item)
   const [deletingId, setDeletingId] = useState(null);
 
@@ -123,6 +126,12 @@ export default function FinancingDetails() {
 
     fetchFinancing();
   }, [loadFinancing]);
+
+  useEffect(() => {
+    if (showForm) {
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [showForm, editingPaymentId]);
 
   const payments = sortPaymentsByDateDesc(financing?.payments ?? []);
   const summary = paymentsSummary(payments, financing?.installments);
@@ -416,6 +425,102 @@ export default function FinancingDetails() {
               <span>Pagamentos</span>
             </h2>
 
+            {showForm && (
+              <section className="payment-form-section" ref={formRef}>
+                <h2>
+                  <Plus size={20} />
+                  <span>{editingPaymentId ? "Editar Pagamento" : "Registrar Pagamento"}</span>
+                </h2>
+
+                <form onSubmit={handleSubmitPayment} className="payment-form">
+                  <div className="form-row">
+                    <div className="form-group">
+                      <label htmlFor="payment_date">Data do pagamento</label>
+                      <input
+                        id="payment_date"
+                        type="date"
+                        value={form.payment_date}
+                        onChange={updateField("payment_date")}
+                        required
+                      />
+                      {formErrors.payment_date && (
+                        <span className="field-error">{formErrors.payment_date[0]}</span>
+                      )}
+                    </div>
+
+                    <div className="form-group">
+                      <label htmlFor="paid_parcels">Parcelas pagas</label>
+                      <input
+                        id="paid_parcels"
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={form.paid_parcels}
+                        onChange={updateField("paid_parcels")}
+                      />
+                      {formErrors.paid_parcels && (
+                        <span className="field-error">{formErrors.paid_parcels[0]}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="payment-ordinary-row">
+                    <label className="checkbox-field" htmlFor="ordinary">
+                      <input
+                        id="ordinary"
+                        type="checkbox"
+                        checked={form.ordinary}
+                        onChange={toggleOrdinary}
+                      />
+                      <span>Pagamento ordinário (parcela regular)</span>
+                    </label>
+                    <span className="form-hint">
+                      Parcela calculada pela API: <strong>{parcelPreview}</strong>. Em pagamentos
+                      ordinários é a próxima parcela; em não ordinários é 0.
+                    </span>
+                  </div>
+
+                  <div className="money-grid">
+                    {PAYMENT_MONEY_FIELDS.map((field) => (
+                      <div className="form-group" key={field}>
+                        <label htmlFor={field}>{PAYMENT_MONEY_FIELD_LABELS[field]} (R$)</label>
+                        <input
+                          id={field}
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={form[field]}
+                          onChange={updateField(field)}
+                        />
+                        {formErrors[field] && (
+                          <span className="field-error">{formErrors[field][0]}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={closeForm}
+                      disabled={submitting}
+                    >
+                      Cancelar
+                    </button>
+                    <button type="submit" className="btn-primary" disabled={submitting}>
+                      {submitting ? (
+                        <Loader2 className="animate-spin" size={18} />
+                      ) : (
+                        <Plus size={18} />
+                      )}
+                      <span>{editingPaymentId ? "Salvar Pagamento" : "Registrar Pagamento"}</span>
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
+
             {payments.length === 0 ? (
               <div className="empty-panel">
                 <CalendarDays size={40} opacity={0.2} />
@@ -493,102 +598,6 @@ export default function FinancingDetails() {
               </ul>
             )}
           </section>
-
-          {showForm && (
-            <section className="payment-form-section">
-              <h2>
-                <Plus size={20} />
-                <span>{editingPaymentId ? "Editar Pagamento" : "Registrar Pagamento"}</span>
-              </h2>
-
-              <form onSubmit={handleSubmitPayment} className="payment-form">
-                <div className="form-row">
-                  <div className="form-group">
-                    <label htmlFor="payment_date">Data do pagamento</label>
-                    <input
-                      id="payment_date"
-                      type="date"
-                      value={form.payment_date}
-                      onChange={updateField("payment_date")}
-                      required
-                    />
-                    {formErrors.payment_date && (
-                      <span className="field-error">{formErrors.payment_date[0]}</span>
-                    )}
-                  </div>
-
-                  <div className="form-group">
-                    <label htmlFor="paid_parcels">Parcelas pagas</label>
-                    <input
-                      id="paid_parcels"
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={form.paid_parcels}
-                      onChange={updateField("paid_parcels")}
-                    />
-                    {formErrors.paid_parcels && (
-                      <span className="field-error">{formErrors.paid_parcels[0]}</span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="payment-ordinary-row">
-                  <label className="checkbox-field" htmlFor="ordinary">
-                    <input
-                      id="ordinary"
-                      type="checkbox"
-                      checked={form.ordinary}
-                      onChange={toggleOrdinary}
-                    />
-                    <span>Pagamento ordinário (parcela regular)</span>
-                  </label>
-                  <span className="form-hint">
-                    Parcela calculada pela API: <strong>{parcelPreview}</strong>. Em pagamentos
-                    ordinários é a próxima parcela; em não ordinários é 0.
-                  </span>
-                </div>
-
-                <div className="money-grid">
-                  {PAYMENT_MONEY_FIELDS.map((field) => (
-                    <div className="form-group" key={field}>
-                      <label htmlFor={field}>{PAYMENT_MONEY_FIELD_LABELS[field]} (R$)</label>
-                      <input
-                        id={field}
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={form[field]}
-                        onChange={updateField(field)}
-                      />
-                      {formErrors[field] && (
-                        <span className="field-error">{formErrors[field][0]}</span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                <div className="form-actions">
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={closeForm}
-                    disabled={submitting}
-                  >
-                    Cancelar
-                  </button>
-                  <button type="submit" className="btn-primary" disabled={submitting}>
-                    {submitting ? (
-                      <Loader2 className="animate-spin" size={18} />
-                    ) : (
-                      <Plus size={18} />
-                    )}
-                    <span>{editingPaymentId ? "Salvar Pagamento" : "Registrar Pagamento"}</span>
-                  </button>
-                </div>
-              </form>
-            </section>
-          )}
         </div>
       )}
 
@@ -979,6 +988,7 @@ export default function FinancingDetails() {
           border-radius: 12px;
           padding: 24px;
           background-color: var(--bg);
+          margin-bottom: 24px;
         }
 
         .payment-form {
