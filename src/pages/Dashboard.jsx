@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Wallet,
   TrendingUp,
@@ -174,6 +175,7 @@ function DeltaBadge({ value, invert = false, label }) {
 
 export default function Dashboard() {
   const { user } = useAuth();
+  const navigate = useNavigate();
 
   const [home, setHome] = useState(null);
   const [summary, setSummary] = useState(null);
@@ -936,14 +938,35 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {accounts.map((account, index) => (
-                    <tr key={account.id ?? `${account.name}-${index}`}>
-                      <td className="cell-name">{account.name}</td>
-                      <td>{formatCurrency(account.balance)}</td>
-                      <td>{formatCurrency(account.investments)}</td>
-                      <td>{formatCurrency(account.total)}</td>
-                    </tr>
-                  ))}
+                  {accounts.map((account, index) => {
+                    const isClickable = Boolean(account.id);
+                    const openAccount = () => {
+                      if (isClickable) navigate(`/accounts/${account.id}`);
+                    };
+
+                    return (
+                      <tr
+                        key={account.id ?? `${account.name}-${index}`}
+                        className={isClickable ? "clickable-row" : ""}
+                        onClick={openAccount}
+                        onKeyDown={(e) => {
+                          if (!isClickable) return;
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openAccount();
+                          }
+                        }}
+                        tabIndex={isClickable ? 0 : undefined}
+                        role={isClickable ? "link" : undefined}
+                        title={isClickable ? "Ver detalhes da conta" : undefined}
+                      >
+                        <td className="cell-name">{account.name}</td>
+                        <td>{formatCurrency(account.balance)}</td>
+                        <td>{formatCurrency(account.investments)}</td>
+                        <td>{formatCurrency(account.total)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
                 <tfoot>
                   <tr>
@@ -980,17 +1003,38 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {cards.map((card, index) => (
-                    <tr key={card.id ?? `${card.name}-${index}`}>
-                      <td className="cell-name">{card.name}</td>
-                      <td>{formatCurrency(card.month_incomes)}</td>
-                      <td>{formatCurrency(card.month_expenses)}</td>
-                      <td className={toneClass(card.month_balance)}>
-                        {formatCurrency(card.month_balance)}
-                      </td>
-                      <td>{formatCurrency(card.card_balance)}</td>
-                    </tr>
-                  ))}
+                  {cards.map((card, index) => {
+                    const isClickable = Boolean(card.id);
+                    const openCard = () => {
+                      if (isClickable) navigate(`/cards/${card.id}`);
+                    };
+
+                    return (
+                      <tr
+                        key={card.id ?? `${card.name}-${index}`}
+                        className={isClickable ? "clickable-row" : ""}
+                        onClick={openCard}
+                        onKeyDown={(e) => {
+                          if (!isClickable) return;
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openCard();
+                          }
+                        }}
+                        tabIndex={isClickable ? 0 : undefined}
+                        role={isClickable ? "link" : undefined}
+                        title={isClickable ? "Ver detalhes do cartão" : undefined}
+                      >
+                        <td className="cell-name">{card.name}</td>
+                        <td>{formatCurrency(card.month_incomes)}</td>
+                        <td>{formatCurrency(card.month_expenses)}</td>
+                        <td className={toneClass(card.month_balance)}>
+                          {formatCurrency(card.month_balance)}
+                        </td>
+                        <td>{formatCurrency(card.card_balance)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
                 <tfoot>
                   <tr>
@@ -1636,6 +1680,15 @@ const pageStyles = `
 
   .home-table tbody tr:hover td {
     background-color: var(--social-bg);
+  }
+
+  .home-table tbody tr.clickable-row {
+    cursor: pointer;
+  }
+
+  .home-table tbody tr.clickable-row:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   .home-table tbody tr.is-current:hover td {
