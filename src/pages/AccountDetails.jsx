@@ -12,6 +12,8 @@ import {
   RefreshCw,
   History,
   TrendingUp,
+  Plus,
+  Eye,
 } from "lucide-react";
 import {
   getAccount,
@@ -21,7 +23,14 @@ import {
   getAccountReports,
   accountTypeLabel,
 } from "../services/accounts";
+import {
+  getInvestments,
+  investmentKindLabel,
+  investmentTypeLabel,
+  assetClassLabel,
+} from "../services/investments";
 import TransferForm from "../components/TransferForm";
+import InvestmentForm from "../components/InvestmentForm";
 import LineChart from "../components/LineChart";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 
@@ -68,6 +77,12 @@ function formatCurrency(value) {
   }).format(Number(value) || 0);
 }
 
+function formatShares(value) {
+  const shares = Number(value);
+  if (!Number.isFinite(shares)) return "—";
+  return `${shares.toLocaleString("pt-BR")} ${shares === 1 ? "cota" : "cotas"}`;
+}
+
 function formatDate(dateString) {
   if (!dateString) return "";
   const date = parseReportDate(dateString);
@@ -106,6 +121,11 @@ export default function AccountDetails() {
   const [consolidating, setConsolidating] = useState(false);
   const [reportLoading, setReportLoading] = useState(true);
   const [reportError, setReportError] = useState(null);
+
+  const [investments, setInvestments] = useState([]);
+  const [investmentsLoading, setInvestmentsLoading] = useState(false);
+  const [investmentsError, setInvestmentsError] = useState(null);
+  const [isCreatingInvestment, setIsCreatingInvestment] = useState(false);
   // Limite do "mês corrente" calculado uma única vez (evita chamada impura no render).
   const [currentMonthStart] = useState(() => {
     const now = new Date();
@@ -116,6 +136,9 @@ export default function AccountDetails() {
   // Erros do relatório ficam em um estado próprio para não derrubar o cabeçalho
   // da conta, mas mantendo o mesmo tratamento de 401 (`signOut` + /login).
   const handleReportError = useApiErrorHandler(setReportError);
+  const handleInvestmentsError = useApiErrorHandler(setInvestmentsError);
+
+  const isBrokerAccount = (account?.account_type || account?.type) === "Account::Broker";
 
   const loadAccount = useCallback(async () => {
     try {
@@ -171,6 +194,34 @@ export default function AccountDetails() {
     [id, handleReportError]
   );
 
+  /**
+   * Investimentos da conta. A API (`GET /api/v1/investments`) não aceita filtro
+   * por conta e devolve apenas investimentos não liquidados, então filtramos no
+   * cliente pelo `account_id` desta conta.
+   */
+  const loadInvestments = useCallback(
+    async ({ silent = false } = {}) => {
+      try {
+        if (!silent) setInvestmentsLoading(true);
+        setInvestmentsError(null);
+
+        const data = await getInvestments();
+        setInvestments(
+          data.filter((investment) => String(investment.account_id) === String(id))
+        );
+      } catch (err) {
+        handleInvestmentsError(
+          err,
+          "Erro ao carregar os investimentos da conta. Tente novamente mais tarde."
+        );
+        console.error(err);
+      } finally {
+        setInvestmentsLoading(false);
+      }
+    },
+    [id, handleInvestmentsError]
+  );
+
   useEffect(() => {
     // Mesmo padrão adotado em Categories.jsx: busca inicial em função async no efeito
     async function fetchData() {
@@ -179,6 +230,47 @@ export default function AccountDetails() {
 
     fetchData();
   }, [loadAccount, loadAccounts, loadReports]);
+
+  useEffect(() => {
+    if (!isBrokerAccount) return;
+
+    async function fetchInvestments() {
+      await loadInvestments();
+    }
+
+    fetchInvestments();
+  }, [isBrokerAccount, loadInvestments]);
+
+  const handleInvestmentCreated = async (created) => {
+    setSuccess(`Investimento "${created?.name || "novo"}" criado com sucesso.`);
+    setIsCreatingInvestment(false);
+
+    if (created && String(created.account_id) === String(id)) {
+      setInvestments((prev) => [...prev, created]);
+    } else {
+      await loadInvestments({ silent: true });
+    }
+  };
+
+  /**
+   * Investimentos ordenados por tipo (classe) e depois por nome, como pedido
+   * para a seção de investimentos da conta.
+   */
+  const sortedInvestments = useMemo(() => {
+    if (!isBrokerAccount) return [];
+
+    return investments
+      .filter((investment) => String(investment.account_id) === String(id))
+      .sort((a, b) => {
+        const typeCompare = investmentTypeLabel(a.investment_type).localeCompare(
+          investmentTypeLabel(b.investment_type),
+          "pt-BR"
+        );
+        if (typeCompare !== 0) return typeCompare;
+
+        return String(a.name || "").localeCompare(String(b.name || ""), "pt-BR");
+      });
+  }, [investments, isBrokerAccount, id]);
 
   const handleTransferSuccess = async (created, submitted) => {
     const transferenceDate = created?.date ?? submitted.date;
@@ -544,6 +636,141 @@ export default function AccountDetails() {
               </>
             )}
           </div>
+
+          {isBrokerAccount && (
+            <div className="report-section investments-section">
+              <div className="report-section-header">
+                <h2>
+                  <TrendingUp size={20} />
+                  <span>Investimentos</span>
+                </h2>
+                <div className="section-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary btn-section-action"
+                    onClick={() => loadInvestments()}
+                    disabled={investmentsLoading}
+                  >
+                    {investmentsLoading ? (
+                      <Loader2 className="animate-spin" size={18} />
+                    ) : (
+                      <RefreshCw size={18} />
+                    )}
+                    <span>Atualizar</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary btn-section-action"
+                    onClick={() => setIsCreatingInvestment((prev) => !prev)}
+                  >
+                    {isCreatingInvestment ? <X size={18} /> : <Plus size={18} />}
+                    <span>{isCreatingInvestment ? "Cancelar" : "Novo Investimento"}</span>
+                  </button>
+                </div>
+              </div>
+
+              <span className="report-section-hint">
+                Investimentos desta conta, ordenados por tipo e nome.
+              </span>
+
+              {isCreatingInvestment && (
+                <InvestmentForm
+                  accounts={account ? [account] : []}
+                  defaultAccountId={account?.id}
+                  lockAccount
+                  onCancel={() => setIsCreatingInvestment(false)}
+                  onSuccess={handleInvestmentCreated}
+                />
+              )}
+
+              {investmentsError && (
+                <div className="error-message">
+                  <span>{investmentsError}</span>
+                  <button type="button" className="btn-link" onClick={() => loadInvestments()}>
+                    Tentar novamente
+                  </button>
+                </div>
+              )}
+
+              {investmentsLoading && sortedInvestments.length === 0 ? (
+                <div className="report-loading">
+                  <Loader2 className="animate-spin" size={20} />
+                  <span>Carregando investimentos...</span>
+                </div>
+              ) : sortedInvestments.length === 0 ? (
+                <p className="no-report">
+                  Nenhum investimento ativo nesta conta.
+                  {!investmentsError ? ' Use "Novo Investimento" para cadastrar.' : ""}
+                </p>
+              ) : (
+                <div className="report-table-wrapper">
+                  <table className="report-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Ativo</th>
+                        <th scope="col">Tipo</th>
+                        <th scope="col">Cotas</th>
+                        <th scope="col">Investido</th>
+                        <th scope="col">Valor atual</th>
+                        <th scope="col" aria-label="Ações" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sortedInvestments.map((investment) => {
+                        const goToDetails = () =>
+                          navigate(`/investments/${investment.id}`, {
+                            state: { fromAccountId: id },
+                          });
+
+                        return (
+                          <tr
+                            key={investment.id}
+                            className="investment-row"
+                            onClick={goToDetails}
+                          >
+                            <td>
+                              <div className="investment-row-main">
+                                <span className="investment-row-name">
+                                  {investment.display_name || investment.name}
+                                </span>
+                                {investment.released && (
+                                  <span className="badge badge-released">Liquidado</span>
+                                )}
+                              </div>
+                              <span className="investment-row-meta">
+                                {investmentTypeLabel(investment.investment_type)}
+                                {investment.asset_class
+                                  ? ` · ${assetClassLabel(investment.asset_class)}`
+                                  : ""}
+                              </span>
+                            </td>
+                            <td>{investmentKindLabel(investment.kind)}</td>
+                            <td>{formatShares(investment.shares_total)}</td>
+                            <td>{formatCurrency(investment.invested_amount)}</td>
+                            <td>{formatCurrency(investment.current_amount)}</td>
+                            <td className="investment-row-actions">
+                              <button
+                                type="button"
+                                className="btn-secondary btn-investment-details"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  goToDetails();
+                                }}
+                                title="Ver detalhes do investimento"
+                              >
+                                <Eye size={16} />
+                                <span>Ver detalhes</span>
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -946,10 +1173,97 @@ export default function AccountDetails() {
           text-align: left;
         }
 
+        .section-actions {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 12px;
+        }
+
+        .btn-section-action {
+          padding: 9px 16px;
+          font-size: 14px;
+        }
+
+        .investments-section .report-section-hint {
+          display: block;
+        }
+
+        .investments-section .investment-row {
+          cursor: pointer;
+        }
+
+        .investments-section .report-table tbody tr.investment-row:hover td {
+          background-color: var(--social-bg);
+        }
+
+        .investments-section .investment-row td {
+          font-family: inherit;
+          vertical-align: middle;
+        }
+
+        .investment-row-main {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+
+        .investment-row-name {
+          font-weight: 600;
+          color: var(--text-h);
+        }
+
+        .investment-row-meta {
+          display: block;
+          margin-top: 2px;
+          font-size: 12px;
+          letter-spacing: 0.5px;
+          text-transform: uppercase;
+          color: var(--text);
+        }
+
+        .investment-row-actions {
+          text-align: right;
+        }
+
+        .btn-investment-details {
+          padding: 6px 10px;
+          font-size: 13px;
+          white-space: nowrap;
+        }
+
+        .investment-row .badge {
+          display: inline-flex;
+          align-items: center;
+          padding: 2px 8px;
+          border-radius: 999px;
+          border: 1px solid var(--accent-border);
+          background-color: var(--accent-bg);
+          color: var(--accent);
+          font-size: 11px;
+          font-weight: 500;
+        }
+
+        .investment-row .badge-released {
+          border-color: var(--border);
+          background-color: var(--social-bg);
+          color: var(--text);
+        }
+
         @media (max-width: 768px) {
           .report-form {
             flex-direction: column;
             align-items: stretch;
+          }
+
+          .section-actions {
+            width: 100%;
+          }
+
+          .btn-section-action {
+            flex: 1 1 auto;
+            justify-content: center;
           }
         }
       `}</style>

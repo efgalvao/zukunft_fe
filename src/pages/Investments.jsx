@@ -3,29 +3,14 @@ import { useNavigate } from "react-router-dom";
 import { TrendingUp, Loader2, Plus, X, Target, CheckCircle2, Eye } from "lucide-react";
 import {
   getInvestments,
-  createInvestment,
-  INVESTMENT_KIND_OPTIONS,
-  INVESTMENT_BUCKET_OPTIONS,
-  INVESTMENT_TYPE_OPTIONS,
   investmentKindLabel,
   investmentBucketLabel,
   investmentTypeLabel,
   assetClassLabel,
 } from "../services/investments";
 import { getAccounts } from "../services/accounts";
-import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
-
-const EMPTY_FORM = {
-  name: "",
-  account_id: "",
-  type: "VariableInvestment",
-  invested_amount: "",
-  current_amount: "",
-  shares_total: "",
-  kind: "stock",
-  bucket: "freedom",
-};
+import InvestmentForm from "../components/InvestmentForm";
 
 function formatCurrency(value) {
   return new Intl.NumberFormat("pt-BR", {
@@ -59,9 +44,6 @@ export default function Investments() {
 
   // Formulário de criação
   const [isCreating, setIsCreating] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [formErrors, setFormErrors] = useState({});
-  const [submitting, setSubmitting] = useState(false);
 
   const loadInvestments = useCallback(
     async (silent = false) => {
@@ -99,61 +81,17 @@ export default function Investments() {
     fetchData();
   }, [loadInvestments, loadAccounts]);
 
-  const handleFormError = useCallback(
-    (err, fallbackMessage) => {
-      const parsed = parseApiError(err, fallbackMessage);
-
-      if (parsed.unauthorized) {
-        handleApiError(err, fallbackMessage);
-        return;
-      }
-
-      setFormErrors(parsed.fieldErrors);
-      setError(
-        parsed.status === 404
-          ? "Conta não encontrada ou pertence a outro usuário. Atualize as contas e tente novamente."
-          : parsed.message
-      );
-    },
-    [handleApiError]
-  );
-
-  const updateField = (field) => (e) => {
-    const { value } = e.target;
-    setForm((prev) => ({ ...prev, [field]: value }));
-    setFormErrors({});
-  };
-
-  const closeCreateForm = () => {
-    setIsCreating(false);
-    setForm(EMPTY_FORM);
-    setFormErrors({});
-  };
-
-  const handleCreateInvestment = async (e) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setFormErrors({});
+  const handleCreateSuccess = async (created) => {
     setError(null);
-    setSuccess(null);
 
-    try {
-      const created = await createInvestment(form);
-
-      if (created) {
-        setInvestments((prev) => [...prev, created]);
-      } else {
-        await loadInvestments(true);
-      }
-
-      setSuccess(`Investimento "${created?.name || form.name}" criado com sucesso.`);
-      closeCreateForm();
-    } catch (err) {
-      handleFormError(err, "Erro ao criar investimento. Tente novamente.");
-      console.error(err);
-    } finally {
-      setSubmitting(false);
+    if (created) {
+      setInvestments((prev) => [...prev, created]);
+    } else {
+      await loadInvestments(true);
     }
+
+    setSuccess(`Investimento "${created?.name || "novo"}" criado com sucesso.`);
+    setIsCreating(false);
   };
 
   if (loading && investments.length === 0) {
@@ -184,7 +122,7 @@ export default function Investments() {
             </button>
             <button
               className="btn-primary"
-              onClick={() => (isCreating ? closeCreateForm() : setIsCreating(true))}
+              onClick={() => setIsCreating((prev) => !prev)}
             >
               {isCreating ? <X size={18} /> : <Plus size={18} />}
               <span>{isCreating ? "Cancelar" : "Novo Investimento"}</span>
@@ -203,176 +141,11 @@ export default function Investments() {
       )}
 
       {isCreating && (
-        <div className="create-investment-card">
-          <h2>Novo Investimento</h2>
-          <form onSubmit={handleCreateInvestment} className="create-form">
-            <div className="form-row">
-              <div className="form-group">
-                <label htmlFor="name">Nome / Ticker</label>
-                <input
-                  id="name"
-                  type="text"
-                  placeholder="Ex: PETR4"
-                  value={form.name}
-                  onChange={updateField("name")}
-                  required
-                />
-                {formErrors.name && (
-                  <span className="field-error">Nome {formErrors.name[0]}</span>
-                )}
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="account_id">Conta</label>
-                <select
-                  id="account_id"
-                  value={form.account_id}
-                  onChange={updateField("account_id")}
-                  disabled={submitting}
-                  required
-                >
-                  <option value="">Selecione uma conta</option>
-                  {accounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name}
-                    </option>
-                  ))}
-                </select>
-                {accounts.length === 0 && (
-                  <span className="form-hint">
-                    Nenhuma conta encontrada. Cadastre uma conta antes de criar um investimento.
-                  </span>
-                )}
-                {formErrors.account_id && (
-                  <span className="field-error">{formErrors.account_id[0]}</span>
-                )}
-              </div>
-            </div>
-
-            <div className="form-row">
-              <div className="form-group">
-                <label htmlFor="type">Classe</label>
-                <select
-                  id="type"
-                  value={form.type}
-                  onChange={updateField("type")}
-                  disabled={submitting}
-                >
-                  {INVESTMENT_TYPE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <span className="form-hint">
-                  A classe (renda fixa/variável) não pode ser alterada depois da criação.
-                </span>
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="kind">Tipo do ativo</label>
-                <select
-                  id="kind"
-                  value={form.kind}
-                  onChange={updateField("kind")}
-                  disabled={submitting}
-                >
-                  {INVESTMENT_KIND_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                {formErrors.kind && (
-                  <span className="field-error">{formErrors.kind[0]}</span>
-                )}
-              </div>
-            </div>
-
-            <div className="form-row">
-              <div className="form-group">
-                <label htmlFor="bucket">Bucket</label>
-                <select
-                  id="bucket"
-                  value={form.bucket}
-                  onChange={updateField("bucket")}
-                  disabled={submitting}
-                >
-                  {INVESTMENT_BUCKET_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="shares_total">Cotas</label>
-                <input
-                  id="shares_total"
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="Ex: 10"
-                  value={form.shares_total}
-                  onChange={updateField("shares_total")}
-                />
-                {formErrors.shares_total && (
-                  <span className="field-error">{formErrors.shares_total[0]}</span>
-                )}
-              </div>
-            </div>
-
-            <div className="form-row">
-              <div className="form-group">
-                <label htmlFor="invested_amount">Valor investido (R$)</label>
-                <input
-                  id="invested_amount"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={form.invested_amount}
-                  onChange={updateField("invested_amount")}
-                />
-                {formErrors.invested_amount && (
-                  <span className="field-error">{formErrors.invested_amount[0]}</span>
-                )}
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="current_amount">Valor atual (R$)</label>
-                <input
-                  id="current_amount"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={form.current_amount}
-                  onChange={updateField("current_amount")}
-                />
-                {formErrors.current_amount && (
-                  <span className="field-error">{formErrors.current_amount[0]}</span>
-                )}
-              </div>
-            </div>
-
-            <div className="form-actions">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={closeCreateForm}
-                disabled={submitting}
-              >
-                Cancelar
-              </button>
-              <button type="submit" className="btn-primary" disabled={submitting}>
-                {submitting ? <Loader2 className="animate-spin" size={18} /> : <Plus size={18} />}
-                <span>Salvar Investimento</span>
-              </button>
-            </div>
-          </form>
-        </div>
+        <InvestmentForm
+          accounts={accounts}
+          onCancel={() => setIsCreating(false)}
+          onSuccess={handleCreateSuccess}
+        />
       )}
 
       {!loading && investments.length === 0 && !error && !isCreating && (
@@ -527,91 +300,6 @@ export default function Investments() {
         .btn-header {
           font-size: 15px;
           padding: 9px 16px;
-        }
-
-        .create-investment-card {
-          background-color: var(--bg);
-          border: 1px solid var(--accent-border);
-          border-radius: 16px;
-          padding: 32px;
-          margin-bottom: 32px;
-          box-shadow: var(--shadow);
-          text-align: left;
-          animation: slideDown 0.3s ease-out;
-        }
-
-        @keyframes slideDown {
-          from {
-            opacity: 0;
-            transform: translateY(-10px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-
-        .create-investment-card h2 {
-          margin-top: 0;
-          margin-bottom: 24px;
-        }
-
-        .create-form {
-          display: flex;
-          flex-direction: column;
-          gap: 20px;
-        }
-
-        .form-row {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 20px;
-        }
-
-        .form-group {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-
-        .form-group label {
-          font-size: 14px;
-          font-weight: 500;
-          color: var(--text-h);
-        }
-
-        .form-group input,
-        .form-group select {
-          padding: 12px;
-          border-radius: 8px;
-          border: 1px solid var(--border);
-          background-color: var(--code-bg);
-          color: var(--text-h);
-          font-size: 16px;
-          outline: none;
-          transition: border-color 0.2s;
-        }
-
-        .form-group input:focus,
-        .form-group select:focus {
-          border-color: var(--accent);
-        }
-
-        .field-error {
-          font-size: 14px;
-          color: #ff3b3b;
-        }
-
-        .form-hint {
-          font-size: 13px;
-          color: var(--text);
-        }
-
-        .form-actions {
-          display: flex;
-          justify-content: flex-end;
-          gap: 12px;
-          margin-top: 8px;
         }
 
         .center-container {
@@ -800,10 +488,6 @@ export default function Investments() {
 
         @media (max-width: 768px) {
           .investments-grid {
-            grid-template-columns: 1fr;
-          }
-
-          .form-row {
             grid-template-columns: 1fr;
           }
         }

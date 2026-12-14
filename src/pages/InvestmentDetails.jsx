@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import {
   TrendingUp,
   Loader2,
@@ -179,6 +179,13 @@ function recordTotal(tab, record) {
 export default function InvestmentDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // Quando a navegação vem da seção de investimentos de uma conta, o botão
+  // "Voltar" retorna para o detalhe dessa conta em vez da listagem geral.
+  const fromAccountId = location.state?.fromAccountId;
+  const backTarget = fromAccountId ? `/accounts/${fromAccountId}` : "/investments";
+  const backLabel = fromAccountId ? "Voltar para a conta" : "Voltar para investimentos";
 
   const [investment, setInvestment] = useState(null);
   const [accounts, setAccounts] = useState([]);
@@ -470,9 +477,9 @@ export default function InvestmentDetails() {
             text-align: left;
           }
         `}</style>
-        <button className="btn-secondary btn-back" onClick={() => navigate("/investments")}>
+        <button className="btn-secondary btn-back" onClick={() => navigate(backTarget)}>
           <ArrowLeft size={18} />
-          <span>Voltar para investimentos</span>
+          <span>{backLabel}</span>
         </button>
         <div className="error-message">{error || "Investimento não encontrado."}</div>
       </div>
@@ -496,9 +503,9 @@ export default function InvestmentDetails() {
 
   return (
     <div className="page-container">
-      <button className="btn-secondary btn-back" onClick={() => navigate("/investments")}>
+      <button className="btn-secondary btn-back" onClick={() => navigate(backTarget)}>
         <ArrowLeft size={18} />
-        <span>Voltar para investimentos</span>
+        <span>{backLabel}</span>
       </button>
 
       <header className="details-header">
