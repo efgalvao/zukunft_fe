@@ -94,10 +94,16 @@ export function parseApiError(error, fallbackMessage = DEFAULT_MESSAGE) {
   const text = messages.filter(Boolean).join(" · ");
 
   if (response.status === 404) {
+    // Várias rotas respondem 404 com `{"error": "Not Found"}`; nesse caso usamos
+    // a mensagem amigável em pt-BR em vez de exibir o texto genérico da API.
+    const isGenericNotFound = /^not found$/i.test(text.trim());
     return {
       status: 404,
       unauthorized: false,
-      message: text || "Registro não encontrado. Ele pode ter sido removido.",
+      message:
+        text && !isGenericNotFound
+          ? text
+          : "Registro não encontrado. Ele pode ter sido removido.",
       fieldErrors: {},
     };
   }

@@ -1,13 +1,17 @@
 import { useState, useEffect, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
-import { getCategories, createCategory, updateCategory, deleteCategory } from "../services/categories";
-import { useAuth } from "../contexts/AuthContext";
+import {
+  CATEGORY_KIND_OPTIONS,
+  categoryKindLabel,
+  getCategories,
+  createCategory,
+  updateCategory,
+  deleteCategory,
+} from "../services/categories";
+import { parseApiError } from "../utils/apiErrors";
+import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 import { Tag, Loader2, Plus, X, Trash2 } from "lucide-react";
 
 export default function Categories() {
-  const navigate = useNavigate();
-  const { signOut } = useAuth();
-
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -15,48 +19,38 @@ export default function Categories() {
   // Estados para o formulário de criação
   const [isCreating, setIsCreating] = useState(false);
   const [name, setName] = useState("");
+  const [kind, setKind] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState({});
 
   // Estados para edição
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState("");
+  const [editKind, setEditKind] = useState("");
   const [editSubmitting, setEditSubmitting] = useState(false);
   const [editFormErrors, setEditFormErrors] = useState({});
 
   // Estado para exclusão (carregamento por item)
   const [deletingId, setDeletingId] = useState(null);
 
-  const handleApiError = useCallback((err, defaultMessage) => {
-    if (err.response) {
-      if (err.response.status === 401) {
-        setError("Sessão expirada. Por favor, faça login novamente.");
-        signOut().finally(() => {
-          navigate("/login");
-        });
-        return;
+  // Padrão do app: 422 exibe a mensagem da API e 401 encerra a sessão indo para o login.
+  const handleApiError = useApiErrorHandler(setError);
+
+  const handleFormError = useCallback(
+    (err, setFieldErrors, defaultMessage) => {
+      const { fieldErrors } = parseApiError(err, defaultMessage);
+      if (Object.keys(fieldErrors).length > 0) {
+        setFieldErrors(fieldErrors);
       }
-      if (err.response.status === 422) {
-        const errData = err.response.data.errors;
-        if (Array.isArray(errData)) {
-          setError(errData.join(", "));
-          return;
-        } else if (typeof errData === "object" && errData !== null) {
-          if (errData.base) {
-            setError(Array.isArray(errData.base) ? errData.base.join(", ") : errData.base);
-            return;
-          }
-          setError("Erro de validação ao processar categoria.");
-          return;
-        }
-        if (err.response.data.error) {
-          setError(err.response.data.error);
-          return;
-        }
-      }
-    }
-    setError(defaultMessage);
-  }, [navigate, signOut]);
+      handleApiError(err, defaultMessage);
+    },
+    [handleApiError]
+  );
+
+  // No máximo uma categoria por `kind` por usuário; a API valida e responde 422 ("Tipo já está em uso").
+  const isKindTaken = (kindValue, ignoreId = null) =>
+    Boolean(kindValue) &&
+    categories.some((category) => category.kind === kindValue && category.id !== ignoreId);
 
   useEffect(() => {
     async function fetchCategories() {
@@ -83,28 +77,13 @@ export default function Categories() {
     setError(null);
 
     try {
-      const newCategory = await createCategory(name);
+      const newCategory = await createCategory(name, kind);
       setCategories((prev) => [newCategory, ...prev]);
       setName("");
+      setKind("");
       setIsCreating(false);
     } catch (err) {
-      if (err.response && err.response.status === 422) {
-        const errData = err.response.data.errors;
-        if (Array.isArray(errData)) {
-          setError(errData.join(", "));
-        } else if (typeof errData === "object" && errData !== null) {
-          setFormErrors(errData);
-          if (errData.base) {
-            setError(Array.isArray(errData.base) ? errData.base.join(", ") : errData.base);
-          } else {
-            setError("Erro de validação ao salvar categoria.");
-          }
-        } else {
-          setError("Erro ao salvar categoria.");
-        }
-      } else {
-        handleApiError(err, "Erro ao criar categoria. Tente novamente.");
-      }
+      handleFormError(err, setFormErrors, "Erro ao criar categoria. Tente novamente.");
       console.error(err);
     } finally {
       setSubmitting(false);
@@ -118,33 +97,28 @@ export default function Categories() {
     setError(null);
 
     try {
-      const updatedCategory = await updateCategory(categoryId, editName);
+      // PATCH envia nome e kind; `kind: ""` remove a classificação especial.
+      const updatedCategory = await updateCategory(categoryId, {
+        name: editName,
+        kind: editKind,
+      });
       setCategories((prev) =>
         prev.map((cat) => (cat.id === categoryId ? { ...cat, ...updatedCategory } : cat))
       );
       setEditingId(null);
     } catch (err) {
-      if (err.response && err.response.status === 422) {
-        const errData = err.response.data.errors;
-        if (Array.isArray(errData)) {
-          setError(errData.join(", "));
-        } else if (typeof errData === "object" && errData !== null) {
-          setEditFormErrors(errData);
-          if (errData.base) {
-            setError(Array.isArray(errData.base) ? errData.base.join(", ") : errData.base);
-          } else {
-            setError("Erro de validação ao atualizar categoria.");
-          }
-        } else {
-          setError("Erro ao atualizar categoria.");
-        }
-      } else {
-        handleApiError(err, "Erro ao atualizar categoria. Tente novamente.");
-      }
+      handleFormError(err, setEditFormErrors, "Erro ao atualizar categoria. Tente novamente.");
       console.error(err);
     } finally {
       setEditSubmitting(false);
     }
+  };
+
+  const closeCreateForm = () => {
+    setIsCreating(false);
+    setName("");
+    setKind("");
+    setFormErrors({});
   };
 
   const handleDeleteCategory = async (categoryId, categoryName) => {
@@ -158,6 +132,10 @@ export default function Categories() {
       await deleteCategory(categoryId);
       setCategories((prev) => prev.filter((cat) => cat.id !== categoryId));
     } catch (err) {
+      // 404 = categoria já removida ou de outro usuário: some da lista local.
+      if (err?.response?.status === 404) {
+        setCategories((prev) => prev.filter((cat) => cat.id !== categoryId));
+      }
       handleApiError(err, "Erro ao excluir categoria. Tente novamente.");
       console.error(err);
     } finally {
@@ -184,7 +162,7 @@ export default function Categories() {
           </div>
           <button
             className="btn-primary"
-            onClick={() => setIsCreating(!isCreating)}
+            onClick={() => (isCreating ? closeCreateForm() : setIsCreating(true))}
           >
             {isCreating ? <X size={18} /> : <Plus size={18} />}
             <span>{isCreating ? "Cancelar" : "Criar Categoria"}</span>
@@ -213,11 +191,32 @@ export default function Categories() {
               )}
             </div>
 
+            <div className="form-group">
+              <label htmlFor="kind">Classificação especial</label>
+              <select
+                id="kind"
+                value={kind}
+                onChange={(e) => setKind(e.target.value)}
+              >
+                {CATEGORY_KIND_OPTIONS.map((option) => {
+                  const taken = isKindTaken(option.value);
+                  return (
+                    <option key={option.value || "none"} value={option.value} disabled={taken}>
+                      {option.label}{taken ? " (já em uso)" : ""}
+                    </option>
+                  );
+                })}
+              </select>
+              {formErrors.kind && (
+                <span className="field-error">Tipo {formErrors.kind[0]}</span>
+              )}
+            </div>
+
             <div className="form-actions">
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => setIsCreating(false)}
+                onClick={closeCreateForm}
                 disabled={submitting}
               >
                 Cancelar
@@ -257,6 +256,31 @@ export default function Categories() {
                   )}
                 </div>
 
+                <div className="form-group">
+                  <label htmlFor={`edit-kind-${category.id}`}>Classificação especial</label>
+                  <select
+                    id={`edit-kind-${category.id}`}
+                    value={editKind}
+                    onChange={(e) => setEditKind(e.target.value)}
+                  >
+                    {CATEGORY_KIND_OPTIONS.map((option) => {
+                      const taken = isKindTaken(option.value, category.id);
+                      return (
+                        <option
+                          key={option.value || "none"}
+                          value={option.value}
+                          disabled={taken}
+                        >
+                          {option.label}{taken ? " (já em uso)" : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  {editFormErrors.kind && (
+                    <span className="field-error">Tipo {editFormErrors.kind[0]}</span>
+                  )}
+                </div>
+
                 <div className="form-actions">
                   <button
                     type="button"
@@ -278,9 +302,13 @@ export default function Categories() {
                     <div className="category-icon">
                       <Tag size={24} />
                     </div>
-                    <div>
+                    <div className="category-info-text">
                       <h3 className="category-name">{category.name}</h3>
-                      <span className="category-type">Categoria</span>
+                      <span
+                        className={`category-type ${category.kind ? "is-special" : ""}`}
+                      >
+                        {categoryKindLabel(category.kind)}
+                      </span>
                     </div>
                   </div>
                   <div className="category-actions">
@@ -289,6 +317,7 @@ export default function Categories() {
                       onClick={() => {
                         setEditingId(category.id);
                         setEditName(category.name);
+                        setEditKind(category.kind ?? "");
                         setEditFormErrors({});
                       }}
                       title="Editar Categoria"
@@ -443,7 +472,8 @@ export default function Categories() {
           color: var(--text-h);
         }
 
-        .form-group input {
+        .form-group input,
+        .form-group select {
           padding: 12px;
           border-radius: 8px;
           border: 1px solid var(--border);
@@ -454,7 +484,8 @@ export default function Categories() {
           transition: border-color 0.2s;
         }
 
-        .form-group input:focus {
+        .form-group input:focus,
+        .form-group select:focus {
           border-color: var(--accent);
         }
 
@@ -521,6 +552,7 @@ export default function Categories() {
           display: flex;
           flex-direction: column;
           gap: 24px;
+          min-width: 0;
           transition: transform 0.2s, box-shadow 0.2s;
           text-align: left;
         }
@@ -533,6 +565,7 @@ export default function Categories() {
 
         .category-top {
           display: flex;
+          flex-wrap: wrap;
           justify-content: space-between;
           align-items: flex-start;
           gap: 12px;
@@ -542,6 +575,8 @@ export default function Categories() {
           display: flex;
           align-items: center;
           gap: 8px;
+          flex-shrink: 0;
+          margin-left: auto;
         }
 
         .btn-edit-category {
@@ -569,6 +604,13 @@ export default function Categories() {
           display: flex;
           align-items: center;
           gap: 16px;
+          flex: 1 1 140px;
+          min-width: 0;
+        }
+
+        .category-info-text {
+          flex: 1;
+          min-width: 0;
         }
 
         .category-icon {
@@ -580,12 +622,15 @@ export default function Categories() {
           display: flex;
           align-items: center;
           justify-content: center;
+          flex-shrink: 0;
         }
 
         .category-name {
           margin: 0;
           font-size: 20px;
           color: var(--text-h);
+          overflow-wrap: break-word;
+          line-height: 1.2;
         }
 
         .category-type {
@@ -593,6 +638,17 @@ export default function Categories() {
           color: var(--text);
           text-transform: uppercase;
           letter-spacing: 0.5px;
+        }
+
+        .category-type.is-special {
+          display: inline-block;
+          margin-top: 4px;
+          padding: 2px 10px;
+          border-radius: 999px;
+          background-color: var(--accent-bg);
+          color: var(--accent);
+          font-size: 12px;
+          font-weight: 600;
         }
 
         @media (max-width: 768px) {
