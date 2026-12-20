@@ -1,5 +1,6 @@
 // src/services/accounts.js
 import api from "./api";
+import { normalizeInvestment } from "./investments";
 
 const ACCOUNTS_PATH = "/api/v1/accounts";
 
@@ -48,6 +49,7 @@ function normalizeReport(data) {
     id: resource.id ?? data.id ?? null,
     reference: attributes.reference ?? null,
     date: attributes.date ?? null,
+    updated_at: attributes.updated_at ?? resource.updated_at ?? null,
     initial_account_balance: attributes.initial_account_balance ?? "0.00",
     final_account_balance: attributes.final_account_balance ?? "0.00",
     month_balance: attributes.month_balance ?? "0.00",
@@ -105,6 +107,37 @@ export async function consolidateReport(id, date) {
     date ? { date } : {}
   );
   return normalizeReport(response.data);
+}
+
+function normalizeInvestmentUpdateError(item) {
+  if (!item || typeof item !== "object") return null;
+
+  return {
+    investment_id: item.investment_id ?? null,
+    name: item.name ?? "",
+    error: item.error ?? "Não foi possível atualizar a cotação.",
+  };
+}
+
+/**
+ * Atualiza a cotação de todos os investimentos de renda variável ativos
+ * (`released: false`) da conta, executando o mesmo fluxo de `updateQuote`.
+ *
+ * A API é tolerante a falhas parciais: mesmo com erros em alguns tickers a
+ * resposta é `200 OK`, com os sucessos em `updated` e as falhas em `errors`.
+ */
+export async function updateAccountInvestments(id) {
+  const response = await api.get(`${ACCOUNTS_PATH}/${id}/update_investments`);
+  const data = response.data ?? {};
+
+  return {
+    updated: (Array.isArray(data.updated) ? data.updated : [])
+      .map(normalizeInvestment)
+      .filter(Boolean),
+    errors: (Array.isArray(data.errors) ? data.errors : [])
+      .map(normalizeInvestmentUpdateError)
+      .filter(Boolean),
+  };
 }
 
 function extractReportList(data) {

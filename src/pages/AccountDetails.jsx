@@ -10,6 +10,7 @@ import {
   FileBarChart,
   CheckCircle2,
   RefreshCw,
+  RefreshCcw,
   History,
   TrendingUp,
   Plus,
@@ -21,6 +22,7 @@ import {
   consolidateReport,
   getCurrentAccountReport,
   getAccountReports,
+  updateAccountInvestments,
   accountTypeLabel,
 } from "../services/accounts";
 import {
@@ -94,6 +96,19 @@ function formatDate(dateString) {
   }).format(date);
 }
 
+function formatDateTime(dateString) {
+  if (!dateString) return "";
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return dateString;
+  return new Intl.DateTimeFormat("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
+
 function formatReference(reference) {
   if (reference === null || reference === undefined || reference === "") return "";
   // A API expõe `reference` como inteiro (ex.: 223 = 02/2023), então completamos
@@ -126,6 +141,8 @@ export default function AccountDetails() {
   const [investmentsLoading, setInvestmentsLoading] = useState(false);
   const [investmentsError, setInvestmentsError] = useState(null);
   const [isCreatingInvestment, setIsCreatingInvestment] = useState(false);
+  const [updatingQuotes, setUpdatingQuotes] = useState(false);
+  const [quoteErrors, setQuoteErrors] = useState([]);
   // Limite do "mês corrente" calculado uma única vez (evita chamada impura no render).
   const [currentMonthStart] = useState(() => {
     const now = new Date();
@@ -253,6 +270,58 @@ export default function AccountDetails() {
   };
 
   /**
+   * Atualiza a cotação de todos os investimentos de renda variável ativos da
+   * conta (`GET /api/v1/accounts/:id/update_investments`). A API responde 200
+   * mesmo com falhas parciais: os sucessos vêm em `updated` e os tickers que
+   * falharam em `errors`, exibidos na lista de erros da seção.
+   */
+  const handleUpdateQuotes = async () => {
+    setUpdatingQuotes(true);
+    setError(null);
+    setSuccess(null);
+    setQuoteErrors([]);
+
+    try {
+      const { updated, errors } = await updateAccountInvestments(id);
+
+      if (updated.length > 0) {
+        // Os itens de `updated` já vêm no formato completo do investimento.
+        setInvestments((prev) =>
+          prev.map(
+            (investment) =>
+              updated.find((item) => String(item.id) === String(investment.id)) ??
+              investment
+          )
+        );
+      }
+
+      setQuoteErrors(errors);
+
+      if (updated.length === 0 && errors.length === 0) {
+        setSuccess("Nenhum investimento de renda variável ativo para atualizar as cotações.");
+      } else if (errors.length > 0) {
+        setSuccess(
+          `Cotações de ${updated.length} investimento(s) atualizadas; ${errors.length} falha(s) encontrada(s).`
+        );
+      } else {
+        setSuccess(`Cotações de ${updated.length} investimento(s) atualizadas com sucesso.`);
+      }
+
+      // O endpoint consolida o relatório mensal de cada investimento: saldo e
+      // relatórios da conta podem mudar junto.
+      await Promise.all([loadAccount(), loadReports({ silent: true })]);
+    } catch (err) {
+      handleApiError(
+        err,
+        "Erro ao atualizar as cotações dos investimentos. Tente novamente."
+      );
+      console.error(err);
+    } finally {
+      setUpdatingQuotes(false);
+    }
+  };
+
+  /**
    * Investimentos ordenados por tipo (classe) e depois por nome, como pedido
    * para a seção de investimentos da conta.
    */
@@ -276,8 +345,7 @@ export default function AccountDetails() {
     const transferenceDate = created?.date ?? submitted.date;
 
     setSuccess(
-      `Transferência de ${formatCurrency(created?.amount ?? submitted.amount)} realizada${
-        transferenceDate ? ` em ${formatDate(transferenceDate)}` : ""
+      `Transferência de ${formatCurrency(created?.amount ?? submitted.amount)} realizada${transferenceDate ? ` em ${formatDate(transferenceDate)}` : ""
       }.`
     );
 
@@ -470,6 +538,30 @@ export default function AccountDetails() {
               </button>
             </div>
 
+            <form
+              onSubmit={handleConsolidate}
+              className="report-form report-form-consolidate"
+            >
+              <div className="form-group">
+                <label htmlFor="report-date">Consolidar a partir de</label>
+                <input
+                  id="report-date"
+                  type="date"
+                  value={reportDate}
+                  onChange={(e) => setReportDate(e.target.value)}
+                  required
+                />
+              </div>
+              <button type="submit" className="btn-secondary" disabled={consolidating}>
+                {consolidating ? (
+                  <Loader2 className="animate-spin" size={18} />
+                ) : (
+                  <FileBarChart size={18} />
+                )}
+                <span>Consolidar relatório</span>
+              </button>
+            </form>
+
             {reportError && (
               <div className="error-message">
                 <span>{reportError}</span>
@@ -488,7 +580,9 @@ export default function AccountDetails() {
               <>
                 <span className="report-reference">
                   Referência {formatReference(report.reference)}
-                  {report.date ? ` · Relatório de ${formatDate(report.date)}` : ""}
+                  {report.updated_at
+                    ? ` · Última atualização: ${formatDateTime(report.updated_at)}`
+                    : ""}
                 </span>
 
                 <dl className="report-grid">
@@ -536,105 +630,6 @@ export default function AccountDetails() {
                 o mês de referência.
               </p>
             )}
-
-            <form onSubmit={handleConsolidate} className="report-form report-form-secondary">
-              <div className="form-group">
-                <label htmlFor="report-date">Consolidar a partir de</label>
-                <input
-                  id="report-date"
-                  type="date"
-                  value={reportDate}
-                  onChange={(e) => setReportDate(e.target.value)}
-                  required
-                />
-              </div>
-              <button type="submit" className="btn-secondary" disabled={consolidating}>
-                {consolidating ? (
-                  <Loader2 className="animate-spin" size={18} />
-                ) : (
-                  <FileBarChart size={18} />
-                )}
-                <span>Consolidar relatório</span>
-              </button>
-            </form>
-          </div>
-
-          <div className="report-section">
-            <div className="report-section-header">
-              <h2>
-                <History size={20} />
-                <span>Meses anteriores</span>
-              </h2>
-              <span className="report-section-hint">
-                Últimos {PAST_MONTHS_LIMIT} meses consolidados
-              </span>
-            </div>
-
-            {reportLoading && previousMonths.length === 0 ? (
-              <div className="report-loading">
-                <Loader2 className="animate-spin" size={20} />
-                <span>Carregando histórico...</span>
-              </div>
-            ) : previousMonths.length === 0 ? (
-              <p className="no-report">Sem histórico de meses anteriores para esta conta.</p>
-            ) : (
-              <div className="report-table-wrapper">
-                <table className="report-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Data</th>
-                      <th scope="col">Receitas</th>
-                      <th scope="col">Despesas</th>
-                      <th scope="col">Pagamento de fatura</th>
-                      <th scope="col">Aportado</th>
-                      <th scope="col">Saldo</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {previousMonths.map((item) => (
-                      <tr key={item.id ?? `${item.reference}-${item.date}`}>
-                        <td title={formatDate(item.date)}>{formatMonthLabel(item.date)}</td>
-                        <td className="positive">{formatCurrency(item.month_income)}</td>
-                        <td className="negative">{formatCurrency(item.month_expense)}</td>
-                        <td>{formatCurrency(item.invoice_payment)}</td>
-                        <td>{formatCurrency(item.month_invested)}</td>
-                        <td className={Number(item.month_balance) < 0 ? "negative" : ""}>
-                          {formatCurrency(item.month_balance)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          <div className="report-section">
-            <div className="report-section-header">
-              <h2>
-                <TrendingUp size={20} />
-                <span>Evolução mensal</span>
-              </h2>
-            </div>
-
-            {reportLoading && previousMonths.length === 0 ? (
-              <div className="report-loading">
-                <Loader2 className="animate-spin" size={20} />
-                <span>Carregando gráfico...</span>
-              </div>
-            ) : (
-              <>
-                <LineChart
-                  series={chartSeries}
-                  emptyMessage="Sem histórico de meses anteriores para montar o gráfico."
-                />
-                {previousMonths.length === 1 && (
-                  <p className="report-section-hint">
-                    Histórico disponível a partir de {formatMonthLabel(previousMonths[0].date)}.
-                  </p>
-                )}
-              </>
-            )}
           </div>
 
           {isBrokerAccount && (
@@ -645,6 +640,20 @@ export default function AccountDetails() {
                   <span>Investimentos</span>
                 </h2>
                 <div className="section-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary btn-section-action"
+                    onClick={handleUpdateQuotes}
+                    disabled={updatingQuotes || investmentsLoading}
+                    title="Atualizar a cotação dos investimentos de renda variável ativos"
+                  >
+                    {updatingQuotes ? (
+                      <Loader2 className="animate-spin" size={18} />
+                    ) : (
+                      <RefreshCcw size={18} />
+                    )}
+                    <span>{updatingQuotes ? "Atualizando cotações..." : "Atualizar cotações"}</span>
+                  </button>
                   <button
                     type="button"
                     className="btn-secondary btn-section-action"
@@ -672,6 +681,21 @@ export default function AccountDetails() {
               <span className="report-section-hint">
                 Investimentos desta conta, ordenados por tipo e nome.
               </span>
+
+              {quoteErrors.length > 0 && (
+                <div className="error-message quote-errors-message">
+                  <div>
+                    <strong>Algumas cotações não foram atualizadas:</strong>
+                    <ul className="quote-errors-list">
+                      {quoteErrors.map((item) => (
+                        <li key={item.investment_id ?? `${item.name}-${item.error}`}>
+                          {item.name || `Investimento ${item.investment_id ?? "—"}`}: {item.error}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
 
               {isCreatingInvestment && (
                 <InvestmentForm
@@ -771,6 +795,85 @@ export default function AccountDetails() {
               )}
             </div>
           )}
+
+          <div className="report-section">
+            <div className="report-section-header">
+              <h2>
+                <History size={20} />
+                <span>Meses anteriores</span>
+              </h2>
+              <span className="report-section-hint">
+                Últimos {PAST_MONTHS_LIMIT} meses consolidados
+              </span>
+            </div>
+
+            {reportLoading && previousMonths.length === 0 ? (
+              <div className="report-loading">
+                <Loader2 className="animate-spin" size={20} />
+                <span>Carregando histórico...</span>
+              </div>
+            ) : previousMonths.length === 0 ? (
+              <p className="no-report">Sem histórico de meses anteriores para esta conta.</p>
+            ) : (
+              <div className="report-table-wrapper">
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Data</th>
+                      <th scope="col">Receitas</th>
+                      <th scope="col">Despesas</th>
+                      <th scope="col">Pagamento de fatura</th>
+                      <th scope="col">Aportado</th>
+                      <th scope="col">Saldo</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {previousMonths.map((item) => (
+                      <tr key={item.id ?? `${item.reference}-${item.date}`}>
+                        <td title={formatDate(item.date)}>{formatMonthLabel(item.date)}</td>
+                        <td className="positive">{formatCurrency(item.month_income)}</td>
+                        <td className="negative">{formatCurrency(item.month_expense)}</td>
+                        <td>{formatCurrency(item.invoice_payment)}</td>
+                        <td>{formatCurrency(item.month_invested)}</td>
+                        <td className={Number(item.month_balance) < 0 ? "negative" : ""}>
+                          {formatCurrency(item.month_balance)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="report-section">
+            <div className="report-section-header">
+              <h2>
+                <TrendingUp size={20} />
+                <span>Evolução mensal</span>
+              </h2>
+            </div>
+
+            {reportLoading && previousMonths.length === 0 ? (
+              <div className="report-loading">
+                <Loader2 className="animate-spin" size={20} />
+                <span>Carregando gráfico...</span>
+              </div>
+            ) : (
+              <>
+                <LineChart
+                  series={chartSeries}
+                  emptyMessage="Sem histórico de meses anteriores para montar o gráfico."
+                />
+                {previousMonths.length === 1 && (
+                  <p className="report-section-hint">
+                    Histórico disponível a partir de {formatMonthLabel(previousMonths[0].date)}.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+
         </div>
       )}
 
@@ -1027,9 +1130,9 @@ export default function AccountDetails() {
           color: #ff3b3b;
         }
 
-        .report-form-secondary {
-          border-top: 1px solid var(--border);
-          padding-top: 16px;
+        .report-form-consolidate {
+          border-bottom: 1px solid var(--border);
+          padding-bottom: 16px;
         }
 
         .btn-link {
@@ -1187,6 +1290,18 @@ export default function AccountDetails() {
 
         .investments-section .report-section-hint {
           display: block;
+        }
+
+        .quote-errors-message {
+          margin-bottom: 0;
+        }
+
+        .quote-errors-list {
+          margin: 8px 0 0 0;
+          padding-left: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
         }
 
         .investments-section .investment-row {

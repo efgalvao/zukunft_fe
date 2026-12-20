@@ -139,7 +139,7 @@ function normalizeCollection(value, normalizer) {
   return Array.isArray(value) ? value.map(normalizer).filter(Boolean) : null;
 }
 
-function normalizeInvestment(item) {
+export function normalizeInvestment(item) {
   if (!item || typeof item !== "object") return null;
 
   const attributes = item.attributes ?? item;
