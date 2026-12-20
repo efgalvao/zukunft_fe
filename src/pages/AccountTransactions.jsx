@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   ArrowDownLeft,
+  ArrowLeftRight,
   Calendar,
   Plus,
   X,
@@ -25,6 +26,7 @@ import {
   TRANSACTION_KIND_OPTIONS,
   transactionTypeLabel,
   transactionGroupLabel,
+  transactionDirection,
 } from "../services/transactions";
 import { getCategories } from "../services/categories";
 import { parseApiError } from "../utils/apiErrors";
@@ -562,20 +564,24 @@ export default function AccountTransactions() {
           ) : (
             <ul className="transactions-list">
               {transactions.map((transaction) => {
-                const isIncome = transaction.type === "Transaction::Income";
+                const isTransfer = transaction.type === "Transaction::Transference";
+                const isInflow = transactionDirection(transaction) === "inflow";
+                const tone = isTransfer ? "transfer" : isInflow ? "income" : "expense";
                 const category = categoryName(transaction.category_id);
-                const isAnticipating = anticipatingId === transaction.id;
+                const isAnticipating = !isTransfer && anticipatingId === transaction.id;
 
                 return (
                   <li key={transaction.id} className="transaction-item">
                     <div className="transaction-main">
                       <div className="transaction-left">
-                        <div
-                          className={`transaction-icon-badge ${
-                            isIncome ? "income" : "expense"
-                          }`}
-                        >
-                          {isIncome ? <ArrowDownLeft size={20} /> : <ArrowUpRight size={20} />}
+                        <div className={`transaction-icon-badge ${tone}`}>
+                          {isTransfer ? (
+                            <ArrowLeftRight size={20} />
+                          ) : isInflow ? (
+                            <ArrowDownLeft size={20} />
+                          ) : (
+                            <ArrowUpRight size={20} />
+                          )}
                         </div>
                         <div className="transaction-info">
                           <span className="transaction-description">
@@ -583,7 +589,7 @@ export default function AccountTransactions() {
                           </span>
                           <div className="transaction-meta">
                             <span className="transaction-type">
-                              {transactionTypeLabel(transaction.type)}
+                              {transactionTypeLabel(transaction.type, transaction.kind)}
                             </span>
                             {category && (
                               <span className="transaction-category">{category}</span>
@@ -603,33 +609,33 @@ export default function AccountTransactions() {
                         </div>
                       </div>
 
-                      <span
-                        className={`transaction-amount ${isIncome ? "income" : "expense"}`}
-                      >
-                        {isIncome ? "+" : "-"} {formatCurrency(transaction.amount)}
+                      <span className={`transaction-amount ${tone}`}>
+                        {isInflow ? "+" : "-"} {formatCurrency(transaction.amount)}
                       </span>
                     </div>
 
-                    <div className="transaction-actions-row">
-                      <button
-                        type="button"
-                        className="btn-secondary btn-transaction-action"
-                        onClick={() => openEditForm(transaction)}
-                      >
-                        <Pencil size={16} />
-                        <span>Editar</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-secondary btn-transaction-action"
-                        onClick={() =>
-                          isAnticipating ? cancelAnticipate() : startAnticipate(transaction)
-                        }
-                      >
-                        <CalendarClock size={16} />
-                        <span>Antecipar</span>
-                      </button>
-                    </div>
+                    {!isTransfer && (
+                      <div className="transaction-actions-row">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-transaction-action"
+                          onClick={() => openEditForm(transaction)}
+                        >
+                          <Pencil size={16} />
+                          <span>Editar</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-transaction-action"
+                          onClick={() =>
+                            isAnticipating ? cancelAnticipate() : startAnticipate(transaction)
+                          }
+                        >
+                          <CalendarClock size={16} />
+                          <span>Antecipar</span>
+                        </button>
+                      </div>
+                    )}
 
                     {isAnticipating && (
                       <div className="anticipate-panel">
@@ -991,6 +997,11 @@ export default function AccountTransactions() {
           color: #ef4444;
         }
 
+        .transaction-icon-badge.transfer {
+          background-color: rgba(59, 130, 246, 0.15);
+          color: #60a5fa;
+        }
+
         .transaction-info {
           display: flex;
           flex-direction: column;
@@ -1037,6 +1048,10 @@ export default function AccountTransactions() {
 
         .transaction-amount.expense {
           color: var(--text-h);
+        }
+
+        .transaction-amount.transfer {
+          color: #60a5fa;
         }
 
         .transaction-actions-row {

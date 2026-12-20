@@ -4,6 +4,7 @@ import {
   Loader2,
   ArrowUpRight,
   ArrowDownLeft,
+  ArrowLeftRight,
   Calendar,
   Filter,
   RotateCcw,
@@ -14,6 +15,7 @@ import { getCategories } from "../services/categories";
 import { getGlobalTransactions } from "../services/home";
 import {
   TRANSACTION_GROUP_OPTIONS,
+  transactionDirection,
   transactionGroupLabel,
   transactionTypeLabel,
 } from "../services/transactions";
@@ -117,7 +119,7 @@ export default function GlobalTransactions() {
       transactions.reduce(
         (accumulator, transaction) => {
           const amount = Number(transaction.amount) || 0;
-          if (transaction.type === "Transaction::Income") {
+          if (transactionDirection(transaction) === "inflow") {
             accumulator.incomes += amount;
           } else {
             accumulator.expenses += amount;
@@ -286,7 +288,9 @@ export default function GlobalTransactions() {
         ) : (
           <ul className="transactions-list">
             {transactions.map((transaction) => {
-              const isIncome = transaction.type === "Transaction::Income";
+              const isTransfer = transaction.type === "Transaction::Transference";
+              const isInflow = transactionDirection(transaction) === "inflow";
+              const tone = isTransfer ? "transfer" : isInflow ? "income" : "expense";
               const category = categoryNames.get(transaction.category_id);
               const accountName = accountNames.get(transaction.account_id);
 
@@ -294,10 +298,14 @@ export default function GlobalTransactions() {
                 <li key={transaction.id} className="transaction-item">
                   <div className="transaction-main">
                     <div className="transaction-left">
-                      <div
-                        className={`transaction-icon-badge ${isIncome ? "income" : "expense"}`}
-                      >
-                        {isIncome ? <ArrowDownLeft size={20} /> : <ArrowUpRight size={20} />}
+                      <div className={`transaction-icon-badge ${tone}`}>
+                        {isTransfer ? (
+                          <ArrowLeftRight size={20} />
+                        ) : isInflow ? (
+                          <ArrowDownLeft size={20} />
+                        ) : (
+                          <ArrowUpRight size={20} />
+                        )}
                       </div>
                       <div className="transaction-info">
                         <span className="transaction-description">
@@ -305,7 +313,7 @@ export default function GlobalTransactions() {
                         </span>
                         <div className="transaction-meta">
                           <span className="transaction-type">
-                            {transactionTypeLabel(transaction.type)}
+                            {transactionTypeLabel(transaction.type, transaction.kind)}
                           </span>
                           {category && <span className="transaction-category">{category}</span>}
                           {transaction.group && (
@@ -329,8 +337,8 @@ export default function GlobalTransactions() {
                       </div>
                     </div>
 
-                    <span className={`transaction-amount ${isIncome ? "income" : "expense"}`}>
-                      {isIncome ? "+" : "-"} {formatCurrency(transaction.amount)}
+                    <span className={`transaction-amount ${tone}`}>
+                      {isInflow ? "+" : "-"} {formatCurrency(transaction.amount)}
                     </span>
                   </div>
                 </li>
@@ -630,6 +638,11 @@ const pageStyles = `
     color: #ef4444;
   }
 
+  .transaction-icon-badge.transfer {
+    background-color: rgba(59, 130, 246, 0.15);
+    color: #60a5fa;
+  }
+
   .transaction-info {
     display: flex;
     flex-direction: column;
@@ -678,6 +691,10 @@ const pageStyles = `
 
   .transaction-amount.expense {
     color: #ef4444;
+  }
+
+  .transaction-amount.transfer {
+    color: #60a5fa;
   }
 
   .no-transactions {

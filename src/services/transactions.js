@@ -30,13 +30,58 @@ export const TRANSACTION_KIND_OPTIONS = [
   { value: "inflow", label: "Entrada" },
 ];
 
+export const TRANSACTION_TYPE_LABELS = {
+  "Transaction::Expense": "Despesa",
+  "Transaction::Income": "Receita",
+  "Transaction::Investment": "Investimento",
+  "Transaction::Redeem": "Resgate",
+  "Transaction::InvoicePayment": "Pagamento de fatura",
+};
+
 function labelFor(options, value) {
   if (!value) return "—";
   return options.find((option) => option.value === value)?.label ?? value;
 }
 
-export function transactionTypeLabel(value) {
-  return labelFor(TRANSACTION_TYPE_OPTIONS, value);
+/**
+ * Direção do impacto no saldo da conta. A API envia `amount` sempre positivo;
+ * o sinal espelha o `balance_delta` do backend: `Expense` é sempre saída,
+ * `Income`/`Redeem` sempre entrada, e `Investment`/`Transference`/`InvoicePayment`
+ * dependem de `kind` (`inflow`/`outflow`). Transferências sem `kind` usam o
+ * título gerado pelo backend ("Transferência de <origem>" = entrada;
+ * "Transferência para <destino>" = saída).
+ */
+export function transactionDirection(transaction) {
+  if (!transaction) return "outflow";
+
+  const { type } = transaction;
+
+  if (type === "Transaction::Expense") return "outflow";
+  if (type === "Transaction::Income" || type === "Transaction::Redeem") return "inflow";
+
+  if (transaction.kind === "inflow" || transaction.kind === "outflow") {
+    return transaction.kind;
+  }
+
+  if (type === "Transaction::Transference") {
+    const title = String(transaction.title || "");
+    if (title.startsWith("Transferência de ")) return "inflow";
+    if (title.startsWith("Transferência para ")) return "outflow";
+  }
+
+  return "outflow";
+}
+
+export function transactionTypeLabel(value, kind) {
+  if (!value) return "—";
+
+  if (value === "Transaction::Transference") {
+    if (kind === "inflow") return "Transferência recebida";
+    if (kind === "outflow") return "Transferência enviada";
+    return "Transferência";
+  }
+
+  return TRANSACTION_TYPE_LABELS[value] ?? value;
 }
 
 export function transactionGroupLabel(value) {
