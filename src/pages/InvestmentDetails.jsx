@@ -132,6 +132,32 @@ const SUB_FORM_HINTS = {
   interests: "O JCP gera uma entrada (Transaction::Income) na conta do investimento.",
 };
 
+function isFixedInvestment(investment) {
+  if (!investment) return false;
+  // A API envia o STI completo (`Investments::FixedInvestment`); `asset_class` já é derivado dele.
+  const type = String(investment.investment_type ?? "").replace("Investments::", "");
+  return investment.asset_class === "fixed" || type === "FixedInvestment";
+}
+
+function subFormFields(tab, investment) {
+  const fields = SUB_FORM_FIELDS[tab] ?? [];
+
+  // Em renda fixa o `amount` da negociação já é o valor total investido, não o valor por cota.
+  if (tab !== "negotiations" || !isFixedInvestment(investment)) return fields;
+
+  return fields.map((field) =>
+    field.name === "amount" ? { ...field, label: "Valor investido (R$)" } : field
+  );
+}
+
+function subFormHint(tab, investment) {
+  if (tab === "negotiations" && isFixedInvestment(investment)) {
+    return "Em renda fixa o valor da transação é o valor investido. \"Resgate total\" também marca o investimento como liquidado.";
+  }
+
+  return SUB_FORM_HINTS[tab];
+}
+
 function emptySubForm(tab) {
   if (tab === "negotiations") {
     return { kind: "buy", group: "", date: today(), amount: "", shares: "" };
@@ -165,13 +191,15 @@ function emptyEditForm() {
   };
 }
 
-function recordTotal(tab, record) {
+function recordTotal(tab, record, isFixed = false) {
   const amount = Number(record.amount);
   const unitAmount = Number.isFinite(amount) ? amount : 0;
   const shares = Number(record.shares);
 
-  // Em JCP o `amount` já é o valor total; nas demais coleções é o valor unitário.
+  // Em JCP e em negociações de renda fixa o `amount` já é o valor total;
+  // nas demais coleções é o valor unitário.
   if (tab === "interests") return unitAmount;
+  if (tab === "negotiations" && isFixed) return unitAmount;
   if (!Number.isFinite(shares)) return unitAmount;
   return unitAmount * shares;
 }
@@ -488,7 +516,9 @@ export default function InvestmentDetails() {
 
   const records = investment[COLLECTION_KEYS[activeTab]] ?? [];
   const subForm = subForms[activeTab];
-  const fields = SUB_FORM_FIELDS[activeTab];
+  const fixedInvestment = isFixedInvestment(investment);
+  const isFixedNegotiation = activeTab === "negotiations" && fixedInvestment;
+  const fields = subFormFields(activeTab, investment);
   const accountName =
     accounts.find((account) => String(account.id) === String(investment.account_id))?.name ?? "—";
 
@@ -785,11 +815,13 @@ export default function InvestmentDetails() {
                   <div className="record-values">
                     {activeTab !== "interests" && (
                       <span className="record-detail">
-                        {formatShares(record.shares)} × {formatCurrency(record.amount)}
+                        {isFixedNegotiation
+                          ? formatShares(record.shares)
+                          : `${formatShares(record.shares)} × ${formatCurrency(record.amount)}`}
                       </span>
                     )}
                     <strong className="record-total">
-                      {formatCurrency(recordTotal(activeTab, record))}
+                      {formatCurrency(recordTotal(activeTab, record, fixedInvestment))}
                     </strong>
                   </div>
                 </div>
@@ -840,7 +872,7 @@ export default function InvestmentDetails() {
               ))}
             </div>
 
-            <span className="form-hint">{SUB_FORM_HINTS[activeTab]}</span>
+            <span className="form-hint">{subFormHint(activeTab, investment)}</span>
 
             <div className="form-actions">
               <button type="submit" className="btn-primary" disabled={submitting}>
