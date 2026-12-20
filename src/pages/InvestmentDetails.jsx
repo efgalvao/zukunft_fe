@@ -196,10 +196,10 @@ function recordTotal(tab, record, isFixed = false) {
   const unitAmount = Number.isFinite(amount) ? amount : 0;
   const shares = Number(record.shares);
 
-  // Em JCP e em negociações de renda fixa o `amount` já é o valor total;
+  // Em JCP e em negociações/posições de renda fixa o `amount` já é o valor total;
   // nas demais coleções é o valor unitário.
   if (tab === "interests") return unitAmount;
-  if (tab === "negotiations" && isFixed) return unitAmount;
+  if ((tab === "negotiations" || tab === "positions") && isFixed) return unitAmount;
   if (!Number.isFinite(shares)) return unitAmount;
   return unitAmount * shares;
 }
@@ -517,7 +517,9 @@ export default function InvestmentDetails() {
   const records = investment[COLLECTION_KEYS[activeTab]] ?? [];
   const subForm = subForms[activeTab];
   const fixedInvestment = isFixedInvestment(investment);
-  const isFixedNegotiation = activeTab === "negotiations" && fixedInvestment;
+  // Em renda fixa, negociações e posições usam `amount` como valor total, não por cota.
+  const isFixedTotalRecord =
+    fixedInvestment && (activeTab === "negotiations" || activeTab === "positions");
   const fields = subFormFields(activeTab, investment);
   const accountName =
     accounts.find((account) => String(account.id) === String(investment.account_id))?.name ?? "—";
@@ -815,7 +817,7 @@ export default function InvestmentDetails() {
                   <div className="record-values">
                     {activeTab !== "interests" && (
                       <span className="record-detail">
-                        {isFixedNegotiation
+                        {isFixedTotalRecord
                           ? formatShares(record.shares)
                           : `${formatShares(record.shares)} × ${formatCurrency(record.amount)}`}
                       </span>
