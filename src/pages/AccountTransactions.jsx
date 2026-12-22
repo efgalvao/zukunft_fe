@@ -173,7 +173,7 @@ export default function AccountTransactions() {
       categoryId: transaction.category_id ? String(transaction.category_id) : "",
       date: transaction.date || TODAY(),
       parcels: "1",
-      group: transaction.group || TRANSACTION_GROUP_OPTIONS[0].value,
+      group: transaction.group || (isIncome ? "" : TRANSACTION_GROUP_OPTIONS[0].value),
       recurrence: transaction.recurrence || TRANSACTION_RECURRENCE_OPTIONS[0].value,
       kind: transaction.kind || (isIncome ? "inflow" : "outflow"),
     });
@@ -197,10 +197,14 @@ export default function AccountTransactions() {
 
   const handleTypeChange = (e) => {
     const { value } = e.target;
+    const nextIsIncome = value === "Transaction::Income";
     setForm((prev) => ({
       ...prev,
       type: value,
-      kind: value === "Transaction::Income" ? "inflow" : "outflow",
+      kind: nextIsIncome ? "inflow" : "outflow",
+      // Receita não exige grupo: limpa a seleção; ao voltar para despesa,
+      // garante um grupo válido (o default quando não havia seleção).
+      group: nextIsIncome ? "" : prev.group || TRANSACTION_GROUP_OPTIONS[0].value,
     }));
   };
 
@@ -217,7 +221,7 @@ export default function AccountTransactions() {
       type: form.type,
       categoryId: form.categoryId,
       date: form.date,
-      group: form.group,
+      group: form.group || null,
       recurrence: form.recurrence,
       kind: form.kind,
       parcels: form.parcels,
@@ -291,6 +295,8 @@ export default function AccountTransactions() {
       setAnticipateSubmitting(false);
     }
   };
+
+  const isIncome = form.type === "Transaction::Income";
 
   if (loading && !account) {
     return (
@@ -434,8 +440,16 @@ export default function AccountTransactions() {
 
             <div className="form-row">
               <div className="form-group">
-                <label htmlFor="group">Grupo</label>
-                <select id="group" value={form.group} onChange={updateField("group")} required>
+                <label htmlFor="group">
+                  {isIncome ? "Grupo (opcional)" : "Grupo"}
+                </label>
+                <select
+                  id="group"
+                  value={form.group}
+                  onChange={updateField("group")}
+                  required={!isIncome}
+                >
+                  {isIncome && <option value="">Sem grupo</option>}
                   {TRANSACTION_GROUP_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
                       {option.label}

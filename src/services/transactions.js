@@ -148,7 +148,7 @@ function buildPayload(payload) {
     amount: payload.amount,
     type: payload.type,
     date: payload.date,
-    group: payload.group,
+    group: payload.group || null,
     recurrence: payload.recurrence,
     kind: payload.kind,
   };
