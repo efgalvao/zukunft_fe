@@ -247,9 +247,18 @@ export default function CardDetails() {
           <div className="card-balance-section">
             <span className="balance-label">Fatura Atual</span>
             <span
+              className={`balance-amount ${Number(total) < 0 ? "negative" : ""}`}
+            >
+              {formatCurrency(total)}
+            </span>
+          </div>
+
+                    <div className="card-balance-section">
+            <span className="balance-label">Saldo do cartão</span>
+            <span
               className={`balance-amount ${Number(card.balance) < 0 ? "negative" : ""}`}
             >
-              {formatCurrency(card.balance)}
+              {formatCurrency(total)}
             </span>
           </div>
 
