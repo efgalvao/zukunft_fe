@@ -258,7 +258,7 @@ export default function CardDetails() {
             <span
               className={`balance-amount ${Number(card.balance) < 0 ? "negative" : ""}`}
             >
-              {formatCurrency(total)}
+              {formatCurrency(card.balance)}
             </span>
           </div>
 
