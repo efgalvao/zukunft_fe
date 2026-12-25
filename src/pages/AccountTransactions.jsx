@@ -151,6 +151,18 @@ export default function AccountTransactions() {
     return categories.find((cat) => String(cat.id) === String(categoryId))?.name ?? null;
   };
 
+  const handleRoute = (accountType, accountId) => {
+    return accountType === "Account::Card" ? `/cards/${accountId}` : `/accounts/${accountId}`;
+  };
+
+  const handleBack = () => {
+    if (account?.type) {
+      navigate(handleRoute(account.type, id));
+    } else {
+      navigate(-1);
+    }
+  };
+
   const openCreateForm = () => {
     setEditingId(null);
     setForm(emptyForm());
@@ -297,6 +309,7 @@ export default function AccountTransactions() {
   };
 
   const isIncome = form.type === "Transaction::Income";
+  const isCardAccount = account?.type === "Account::Card";
 
   if (loading && !account) {
     return (
@@ -311,9 +324,13 @@ export default function AccountTransactions() {
     <div className="page-container">
       <header className="page-header">
         <div className="header-content">
-          <button className="btn-secondary btn-back" onClick={() => navigate(`/accounts/${id}`)}>
+          <button type="button" className="btn-secondary btn-back" onClick={handleBack}>
             <ArrowLeft size={18} />
-            <span>Voltar para Detalhes da Conta</span>
+              <span>
+              {account?.type === "Account::Card"
+                ? "Voltar para Detalhes do Cartão"
+                : "Voltar para Detalhes da Conta"}
+            </span>
           </button>
           <button
             className="btn-primary"
