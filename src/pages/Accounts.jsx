@@ -363,21 +363,6 @@ export default function Accounts() {
                     >
                       Cancelar
                     </button>
-                    <button
-                      className="btn-secondary btn-card-action btn-delete-account"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteAccount(account);
-                      }}
-                      disabled={deletingId === account.id}
-                      title="Excluir Conta"
-                    >
-                      {deletingId === account.id ? (
-                        <Loader2 className="animate-spin" size={16} />
-                      ) : (
-                        <Trash2 size={16} />
-                      )}
-                    </button>
                     <button type="submit" className="btn-primary" disabled={editSubmitting}>
                       {editSubmitting ? <Loader2 className="animate-spin" size={18} /> : "Salvar"}
                     </button>
@@ -406,6 +391,21 @@ export default function Accounts() {
                       title="Editar Conta"
                     >
                       Editar
+                    </button>
+                    <button
+                      className="btn-secondary btn-card-action btn-delete-account"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteAccount(account);
+                      }}
+                      disabled={deletingId === account.id}
+                      title="Excluir Conta"
+                    >
+                      {deletingId === account.id ? (
+                        <Loader2 className="animate-spin" size={16} />
+                      ) : (
+                        <Trash2 size={16} />
+                      )}
                     </button>
                   </div>
 
