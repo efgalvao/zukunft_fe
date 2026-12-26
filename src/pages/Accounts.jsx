@@ -9,6 +9,7 @@ import {
   Receipt,
   FileBarChart,
   CheckCircle2,
+  Pencial,
 } from "lucide-react";
 import {
   getAccounts,
