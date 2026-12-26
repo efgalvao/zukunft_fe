@@ -200,26 +200,6 @@ export default function Accounts() {
     }
   };
 
-  const handleConsolidateReport = async (account) => {
-    setConsolidatingId(account.id);
-    setError(null);
-    setSuccess(null);
-
-    try {
-      const report = await consolidateReport(account.id);
-      setReports((prev) => ({ ...prev, [account.id]: report }));
-      setSuccess(`Relatório de "${account.name}" consolidado com sucesso.`);
-    } catch (err) {
-      handleApiError(
-        err,
-        `Erro ao consolidar o relatório de "${account.name}". Tente novamente.`
-      );
-      console.error(err);
-    } finally {
-      setConsolidatingId(null);
-    }
-  };
-
   if (loading && accounts.length === 0) {
     return (
       <div className="center-container">
@@ -451,23 +431,6 @@ export default function Accounts() {
                   )}
 
                   <div className="account-actions">
-                    <button
-                      className="btn-secondary btn-card-action"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleConsolidateReport(account);
-                      }}
-                      disabled={consolidatingId === account.id}
-                      title="Consolidar Relatório do mês"
-                    >
-                      {consolidatingId === account.id ? (
-                        <Loader2 className="animate-spin" size={16} />
-                      ) : (
-                        <FileBarChart size={16} />
-                      )}
-                      <span>Consolidar Relatório</span>
-                    </button>
-
                     <button
                       className="btn-secondary btn-card-action"
                       onClick={(e) => {
