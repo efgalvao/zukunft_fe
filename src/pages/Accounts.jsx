@@ -382,31 +382,34 @@ export default function Accounts() {
                         </span>
                       </div>
                     </div>
-                    <button
-                      className="btn-secondary btn-edit-account"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        startEditing(account);
-                      }}
-                      title="Editar Conta"
-                    >
-                      Editar
-                    </button>
-                    <button
-                      className="btn-secondary btn-card-action btn-delete-account"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteAccount(account);
-                      }}
-                      disabled={deletingId === account.id}
-                      title="Excluir Conta"
-                    >
-                      {deletingId === account.id ? (
-                        <Loader2 className="animate-spin" size={16} />
-                      ) : (
-                        <Trash2 size={16} />
-                      )}
-                    </button>
+                    <div className="account-card-actions">
+                      <button
+                        className="btn-secondary btn-card-action btn-edit-account"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startEditing(account);
+                        }}
+                        title="Editar Conta"
+                      >
+                        <Pencil size={16} />
+                        <span>Editar</span>
+                      </button>
+                      <button
+                        className="btn-secondary btn-card-action btn-delete-account"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteAccount(account);
+                        }}
+                        disabled={deletingId === account.id}
+                        title="Excluir Conta"
+                      >
+                        {deletingId === account.id ? (
+                          <Loader2 className="animate-spin" size={16} />
+                        ) : (
+                          <Trash2 size={16} />
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   <div className="account-balance">
