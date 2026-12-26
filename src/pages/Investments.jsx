@@ -170,8 +170,7 @@ export default function Investments() {
                 <div>
                   <h3 className="investment-name">{investment.name}</h3>
                   <span className="investment-type">
-                    {investmentTypeLabel(investment.investment_type)} ·{" "}
-                    {assetClassLabel(investment.asset_class)}
+                    {investmentTypeLabel(investment.investment_type)}
                   </span>
                 </div>
               </div>
