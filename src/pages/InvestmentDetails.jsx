@@ -529,7 +529,6 @@ export default function InvestmentDetails() {
     { label: "Valor atual", value: formatCurrency(investment.current_amount) },
     { label: "Preço por cota", value: formatCurrency(investment.current_price_per_share) },
     { label: "Preço médio", value: formatCurrency(investment.average_price) },
-    { label: "Saldo", value: formatCurrency(investment.balance) },
     { label: "Cotas", value: formatShares(investment.shares_total) },
   ];
 
@@ -548,8 +547,7 @@ export default function InvestmentDetails() {
           <div>
             <h1>{investment.display_name || investment.name}</h1>
             <p>
-              {investmentTypeLabel(investment.investment_type)} ·{" "}
-              {assetClassLabel(investment.asset_class)} · Conta: {accountName}
+              {investmentTypeLabel(investment.investment_type)}
             </p>
           </div>
         </div>
