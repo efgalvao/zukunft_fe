@@ -814,6 +814,7 @@ export default function Accounts() {
           align-items: center;
           gap: 8px;
           margin-top: auto;
+          justify-content: flex-end;
         }
 
         .btn-card-action {
