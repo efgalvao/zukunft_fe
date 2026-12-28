@@ -113,8 +113,8 @@ export default function FinancingDetails() {
   }, [showForm, editingPaymentId]);
 
   const payments = sortPaymentsByDateDesc(financing?.payments ?? []);
-  // Agregados do backend (§ 6.2) com fallback no cálculo local: ver
-  // `financingMetrics` em `src/services/financings.js`.
+  // Agregados do backend (§ 6.2): ver `financingMetrics` em
+  // `src/services/financings.js`.
   const metrics = financingMetrics(financing);
   const { summary } = metrics;
   const progressWidth = clampPercentage(metrics.progress);
@@ -132,10 +132,11 @@ export default function FinancingDetails() {
     : null;
 
   // `parcel` nunca é enviado: a API calcula (próxima parcela em ordinary, 0 caso contrário).
+  // `nextParcel` é `null` quando todas as parcelas foram pagas (`next_installment: null`).
   const parcelPreview = currentPayment
     ? currentPayment.parcel
     : form.ordinary
-      ? metrics.nextParcel
+      ? (metrics.nextParcel ?? "—")
       : 0;
 
   const updateField = (field) => (e) => {

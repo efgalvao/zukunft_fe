@@ -20,7 +20,7 @@ import {
   ArrowDownRight,
   Minus,
 } from "lucide-react";
-import { useAuth } from "../contexts/AuthContext";
+import { useAuth } from "../contexts/authContext";
 import { getHome, downloadMonthReport } from "../services/home";
 import { parseApiError } from "../utils/apiErrors";
 import { useAsyncData } from "../hooks/useAsyncData";
@@ -152,7 +152,7 @@ export default function Dashboard() {
   const [downloadSuccess, setDownloadSuccess] = useState(null);
 
   // Um único request (`GET /home`) traz perfil/período + o bloco `summary`
-  // (§ 9.1); o serviço só cai para `GET /summary` se o bloco vier ausente.
+  // (§ 9.1) — o dashboard inteiro sem chamar `GET /summary`.
   const {
     data: dashboard,
     loading,

@@ -1,9 +1,8 @@
 // src/contexts/AuthContext.jsx
-import { createContext, useContext, useState } from "react";
+import { useState } from "react";
 import { login, signup, logout } from "../services/auth";
 import { clearReferenceData } from "../services/referenceData";
-
-const AuthContext = createContext(null);
+import { AuthContext } from "./authContext";
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
@@ -52,8 +51,4 @@ export function AuthProvider({ children }) {
       {children}
     </AuthContext.Provider>
   );
-}
-
-export function useAuth() {
-  return useContext(AuthContext);
 }

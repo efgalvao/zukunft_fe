@@ -19,13 +19,11 @@ import {
 import {
   getAccount,
   consolidateReport,
-  getCurrentAccountReport,
   getAccountReports,
   updateAccountInvestments,
   accountTypeLabel,
 } from "../services/accounts";
 import {
-  getInvestments,
   investmentKindLabel,
   investmentTypeLabel,
   assetClassLabel,
@@ -93,7 +91,6 @@ export default function AccountDetails() {
   const [consolidating, setConsolidating] = useState(false);
   const [reportError, setReportError] = useState(null);
 
-  const [investmentsError, setInvestmentsError] = useState(null);
   const [isCreatingInvestment, setIsCreatingInvestment] = useState(false);
   const [updatingQuotes, setUpdatingQuotes] = useState(false);
   const [quoteErrors, setQuoteErrors] = useState([]);
@@ -145,31 +142,12 @@ export default function AccountDetails() {
 
   /**
    * O detalhe da conta já traz `current_report` e `investments` (§ 2.3 do
-   * `api-backend-changes.md`). A **ausência da chave** indica backend antigo:
-   * só nesse caso caímos nos endpoints próprios (`current_account_report` e
-   * `GET /api/v1/investments`). `current_report: null` é um valor válido
-   * ("sem relatório no mês") e não dispara fallback.
+   * `api-backend-changes.md`): relatório do mês e investimentos saem do próprio
+   * `GET /api/v1/accounts/:id`. `current_report: null` é um valor válido
+   * ("sem relatório no mês").
    */
-  const hasAggregatedReport = account ? "current_report" in account : false;
-  const needsCurrentReportFallback = Boolean(account) && !hasAggregatedReport;
-
-  const fetchCurrentReport = useCallback(
-    () => (needsCurrentReportFallback ? getCurrentAccountReport(id) : Promise.resolve(null)),
-    [id, needsCurrentReportFallback]
-  );
-
-  const {
-    data: currentReportData,
-    loading: currentReportLoading,
-    reload: loadCurrentReport,
-  } = useAsyncData(fetchCurrentReport, {
-    deps: [id, needsCurrentReportFallback],
-    initialData: null,
-    fallbackMessage: "Erro ao carregar o relatório da conta. Tente novamente mais tarde.",
-    onError: setReportError,
-  });
-
-  const report = hasAggregatedReport ? account.current_report : currentReportData;
+  const report = account?.current_report ?? null;
+  const investments = account?.investments ?? EMPTY_LIST;
 
   /** Histórico da conta (últimos 12 meses) — continua vindo do endpoint próprio. */
   const fetchHistory = useCallback(() => getAccountReports(id), [id]);
@@ -185,82 +163,29 @@ export default function AccountDetails() {
     onError: setReportError,
   });
 
-  // Com o agregado disponível o relatório vem do próprio detalhe da conta, então
-  // não há estado de loading próprio a exibir.
-  const reportLoading = hasAggregatedReport ? false : currentReportLoading;
-  const reportRefreshing = currentReportLoading || historyLoading;
-
-  /**
-   * Investimentos da conta: vêm no detalhe agregado (`account.investments`).
-   * Sem o agregado (backend antigo), a API `GET /api/v1/investments` não aceita
-   * filtro por conta, então filtramos no cliente pelo `account_id`.
-   *
-   * Fora de contas corretoras nada é carregado (`null`), o que também mantém o
-   * estado de carregamento até a conta chegar e o tipo ser conhecido.
-   */
-  const hasAggregatedInvestments = account ? Array.isArray(account.investments) : false;
-
-  const fetchInvestments = useCallback(async () => {
-    if (!isBrokerAccount || hasAggregatedInvestments) return null;
-
-    const data = await getInvestments();
-    return data.filter((investment) => String(investment.account_id) === String(id));
-  }, [id, isBrokerAccount, hasAggregatedInvestments]);
-
-  const {
-    data: investmentsFromList,
-    loading: investmentsRequestLoading,
-    reload: loadInvestments,
-  } = useAsyncData(fetchInvestments, {
-    deps: [id, isBrokerAccount, hasAggregatedInvestments],
-    initialData: null,
-    fallbackMessage: "Erro ao carregar os investimentos da conta. Tente novamente mais tarde.",
-    onError: setInvestmentsError,
-  });
-
-  const investments = hasAggregatedInvestments
-    ? account.investments
-    : (investmentsFromList ?? EMPTY_LIST);
-  const investmentsLoading =
-    isBrokerAccount &&
-    !hasAggregatedInvestments &&
-    (investmentsRequestLoading || investmentsFromList === null);
+  // O relatório vem do detalhe da conta: não há estado de loading próprio a exibir.
+  const reportRefreshing = historyLoading;
 
   /**
    * Recarrega o detalhe (saldo + agregados) e o histórico sem piscar o loading.
-   * Com o agregado disponível, é o único refresh necessário após mutações.
+   * É o único refresh necessário após mutações.
    */
   const refreshAccountData = useCallback(async () => {
-    await Promise.all([
-      loadAccount({ silent: true }),
-      loadHistory({ silent: true }),
-      needsCurrentReportFallback
-        ? loadCurrentReport({ silent: true })
-        : Promise.resolve(null),
-    ]);
-  }, [loadAccount, loadHistory, loadCurrentReport, needsCurrentReportFallback]);
+    await Promise.all([loadAccount({ silent: true }), loadHistory({ silent: true })]);
+  }, [loadAccount, loadHistory]);
 
-  /**
-   * Botão "Atualizar" da seção de investimentos: com o agregado disponível basta
-   * recarregar o detalhe da conta; sem ele, refazemos a listagem antiga.
-   */
+  /** Botão "Atualizar" da seção de investimentos: recarrega o detalhe da conta. */
   const refreshInvestments = useCallback(
-    () =>
-      hasAggregatedInvestments
-        ? loadAccount({ silent: true })
-        : loadInvestments({ silent: true, force: true }),
-    [hasAggregatedInvestments, loadAccount, loadInvestments]
+    () => loadAccount({ silent: true }),
+    [loadAccount]
   );
 
   const handleInvestmentCreated = async (created) => {
     setSuccess(`Investimento "${created?.name || "novo"}" criado com sucesso.`);
     setIsCreatingInvestment(false);
 
-    // O detalhe agregado já traz `investments`; sem ele, refazemos a listagem.
-    await Promise.all([
-      loadAccount({ silent: true }),
-      hasAggregatedInvestments ? Promise.resolve(null) : loadInvestments({ silent: true }),
-    ]);
+    // `investments` faz parte do detalhe da conta: basta recarregá-lo.
+    await loadAccount({ silent: true });
   };
 
   /**
@@ -292,11 +217,8 @@ export default function AccountDetails() {
 
       // O endpoint consolida o relatório mensal de cada investimento: saldo,
       // investimentos e relatórios da conta podem mudar junto. Recarregamos o
-      // detalhe agregado (e o histórico) em vez de remendar o estado local.
-      await Promise.all([
-        refreshAccountData(),
-        hasAggregatedInvestments ? Promise.resolve(null) : loadInvestments({ silent: true }),
-      ]);
+      // detalhe (e o histórico) em vez de remendar o estado local.
+      await refreshAccountData();
     } catch (err) {
       handleApiError(
         err,
@@ -560,12 +482,7 @@ export default function AccountDetails() {
               </div>
             )}
 
-            {reportLoading && !report ? (
-              <div className="report-loading">
-                <Loader2 className="animate-spin" size={20} />
-                <span>Carregando relatório...</span>
-              </div>
-            ) : report ? (
+            {report ? (
               <>
                 <span className="report-reference">
                   Referência {formatReference(report.reference)}
@@ -633,7 +550,7 @@ export default function AccountDetails() {
                     type="button"
                     className="btn-secondary btn-section-action"
                     onClick={handleUpdateQuotes}
-                    disabled={updatingQuotes || investmentsLoading}
+                    disabled={updatingQuotes}
                     title="Atualizar a cotação dos investimentos de renda variável ativos"
                   >
                     {updatingQuotes ? (
@@ -647,13 +564,8 @@ export default function AccountDetails() {
                     type="button"
                     className="btn-secondary btn-section-action"
                     onClick={() => refreshInvestments()}
-                    disabled={investmentsLoading}
                   >
-                    {investmentsLoading ? (
-                      <Loader2 className="animate-spin" size={18} />
-                    ) : (
-                      <RefreshCw size={18} />
-                    )}
+                    <RefreshCw size={18} />
                     <span>Atualizar</span>
                   </button>
                   <button
@@ -696,24 +608,10 @@ export default function AccountDetails() {
                 />
               )}
 
-              {investmentsError && (
-                <div className="error-message">
-                  <span>{investmentsError}</span>
-                  <button type="button" className="btn-link" onClick={() => loadInvestments()}>
-                    Tentar novamente
-                  </button>
-                </div>
-              )}
-
-              {investmentsLoading && sortedInvestments.length === 0 ? (
-                <div className="report-loading">
-                  <Loader2 className="animate-spin" size={20} />
-                  <span>Carregando investimentos...</span>
-                </div>
-              ) : sortedInvestments.length === 0 ? (
+              {sortedInvestments.length === 0 ? (
                 <p className="no-report">
-                  Nenhum investimento ativo nesta conta.
-                  {!investmentsError ? ' Use "Novo Investimento" para cadastrar.' : ""}
+                  Nenhum investimento ativo nesta conta. Use &quot;Novo Investimento&quot; para
+                  cadastrar.
                 </p>
               ) : (
                 <div className="report-table-wrapper">

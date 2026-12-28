@@ -37,7 +37,9 @@ function normalizeAccount(item) {
   const accountType = attributes.account_type ?? attributes.type ?? null;
   const id = resourceId(item, attributes);
 
-  const account = {
+  const investments = Array.isArray(attributes.investments) ? attributes.investments : [];
+
+  return {
     id,
     name: attributes.name ?? "",
     user_id: attributes.user_id ?? null,
@@ -45,32 +47,20 @@ function normalizeAccount(item) {
     // `type` mantido como alias para as telas que já exibiam esse campo
     type: accountType,
     balance: attributes.balance ?? "0.00",
-  };
-
-  // Campos aditivos do contrato (`api-backend-changes.md` § 2.1 e § 2.3) só
-  // entram no objeto quando o backend os entrega: a presença da chave é o
-  // sinal de "agregado disponível" usado pelas telas (e `current_report` pode
-  // vir presente-e-`null`, que significa "sem relatório no mês").
-  if ("investments_total" in attributes) {
-    account.investments_total = attributes.investments_total ?? null;
-  }
-
-  if ("current_report" in attributes) {
-    account.current_report = attributes.current_report
+    // Agregados do contrato (`api-backend-changes.md` § 2.1 e § 2.3) já
+    // calculados pelo backend.
+    investments_total: attributes.investments_total ?? "0.00",
+    // `current_report: null` é um valor válido: sem relatório no mês corrente.
+    current_report: attributes.current_report
       ? normalizeReportResource(attributes.current_report)
-      : null;
-  }
-
-  if (Array.isArray(attributes.investments)) {
-    account.investments = attributes.investments
+      : null,
+    investments: investments
       .map(normalizeInvestment)
       .filter(Boolean)
       .map((investment) =>
         investment.account_id == null ? { ...investment, account_id: id } : investment
-      );
-  }
-
-  return account;
+      ),
+  };
 }
 
 function normalizeReportResource(resource, fallbackId = null) {

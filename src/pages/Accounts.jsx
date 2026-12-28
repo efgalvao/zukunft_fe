@@ -18,7 +18,6 @@ import {
   accountTypeLabel,
 } from "../services/accounts";
 import { getAccountsReference } from "../services/referenceData";
-import { getInvestments } from "../services/investments";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 import { useAsyncData } from "../hooks/useAsyncData";
@@ -62,50 +61,6 @@ export default function Accounts() {
   // Exclusão
   const [deletingId, setDeletingId] = useState(null);
 
-  const [investmentsError, setInvestmentsError] = useState(null);
-
-  /**
-   * O backend já entrega `investments_total` por conta (§ 2.1 do
-   * `api-backend-changes.md`), então a listagem resolve tudo com o
-   * `GET /api/v1/accounts` do cache de referência. Enquanto o campo não vier
-   * em todas as contas, mantemos o fallback que soma `GET /api/v1/investments`
-   * agrupado pelo `account_id` (`{ [accountId]: "150.00" }`).
-   */
-  const hasInvestmentsTotal =
-    accounts.length > 0 && accounts.every((account) => account.investments_total != null);
-  const needsInvestmentsFallback = accounts.length > 0 && !hasInvestmentsTotal;
-
-  const fetchInvestments = useCallback(async () => {
-    if (!needsInvestmentsFallback) return {};
-
-    const data = await getInvestments();
-    const totals = {};
-
-    data.forEach((investment) => {
-      if (investment.released) return;
-
-      const key = String(investment.account_id);
-      totals[key] = (totals[key] ?? 0) + (Number(investment.balance) || 0);
-    });
-
-    // Mantemos string com 2 casas, igual aos valores monetários do contrato.
-    return Object.fromEntries(
-      Object.entries(totals).map(([key, total]) => [key, total.toFixed(2)])
-    );
-  }, [needsInvestmentsFallback]);
-
-  const {
-    data: investmentsByAccount,
-    setData: setInvestmentsByAccount,
-    loading: investmentsLoading,
-    reload: loadInvestments,
-  } = useAsyncData(fetchInvestments, {
-    deps: [needsInvestmentsFallback],
-    initialData: {},
-    fallbackMessage: "Erro ao carregar o saldo em investimentos. Tente novamente mais tarde.",
-    onError: setInvestmentsError,
-  });
-
   const handleFormError = useCallback(
     (err, setFieldErrors, fallbackMessage) => {
       const parsed = parseApiError(err, fallbackMessage);
@@ -139,12 +94,9 @@ export default function Accounts() {
       const created = await createAccount({ name: name.trim(), type });
 
       if (created) {
-        // Conta recém-criada não tem investimentos: "0.00" mantém a listagem no
-        // caminho agregado (sem disparar o fallback de `GET /investments`).
-        setAccounts((prev) => [
-          { ...created, investments_total: created.investments_total ?? "0.00" },
-          ...prev,
-        ]);
+        // Conta recém-criada não tem investimentos: o card mostra o
+        // `investments_total` (§ 2.1) que o backend já devolve.
+        setAccounts((prev) => [created, ...prev]);
       } else {
         await loadAccounts();
       }
@@ -209,11 +161,6 @@ export default function Accounts() {
     try {
       await deleteAccount(account.id);
       setAccounts((prev) => prev.filter((item) => item.id !== account.id));
-      setInvestmentsByAccount((prev) => {
-        const next = { ...prev };
-        delete next[String(account.id)];
-        return next;
-      });
       setSuccess(`Conta "${account.name}" excluída com sucesso.`);
     } catch (err) {
       handleApiError(err, "Erro ao excluir conta. Tente novamente.");
@@ -322,24 +269,9 @@ export default function Accounts() {
         </div>
       )}
 
-      {investmentsError && (
-        <div className="error-message investments-error">
-          <span>{investmentsError}</span>
-          <button
-            type="button"
-            className="btn-link"
-            onClick={() => loadInvestments()}
-            disabled={investmentsLoading}
-          >
-            Tentar novamente
-          </button>
-        </div>
-      )}
-
       <div className="accounts-grid">
         {accounts.map((account) => {
-          const investmentsBalance =
-            account.investments_total ?? investmentsByAccount[String(account.id)];
+          const investmentsBalance = account.investments_total;
           const isEditing = editingId === account.id;
 
           return (
@@ -464,11 +396,7 @@ export default function Accounts() {
                     <div className="balance-subrow">
                       <span className="balance-label">Investimentos</span>
                       <span className="balance-investments">
-                        {investmentsBalance != null
-                          ? formatCurrency(investmentsBalance)
-                          : investmentsLoading || investmentsError
-                            ? "—"
-                            : formatCurrency(0)}
+                        {formatCurrency(investmentsBalance)}
                       </span>
                     </div>
                   </div>
@@ -677,30 +605,6 @@ export default function Accounts() {
           border-radius: 8px;
           margin-bottom: 24px;
           text-align: left;
-        }
-
-        .investments-error {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          flex-wrap: wrap;
-          gap: 12px;
-        }
-
-        .btn-link {
-          background: none;
-          border: none;
-          padding: 0;
-          color: var(--accent);
-          font-size: 14px;
-          font-weight: 500;
-          cursor: pointer;
-          text-decoration: underline;
-        }
-
-        .btn-link:disabled {
-          opacity: 0.6;
-          cursor: not-allowed;
         }
 
         .empty-state {

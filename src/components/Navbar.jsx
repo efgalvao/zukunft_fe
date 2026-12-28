@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Menu, X, LogOut, Home, Landmark, CreditCard, Tag, TrendingUp, ArrowLeftRight, HandCoins, Target, FileUp, BarChart3, Receipt } from "lucide-react";
-import { useAuth } from "../contexts/AuthContext";
+import { useAuth } from "../contexts/authContext";
 import "./Navbar.css";
 
 export default function Navbar() {

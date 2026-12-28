@@ -15,9 +15,11 @@ import {
   getAccountsReference,
   getCardsReference,
   invalidateReferenceData,
+  peekReferenceData,
 } from "../services/referenceData";
 import {
   FILE_ORIGIN_OPTIONS,
+  getUploadOptions,
   originRequiresAccount,
   originTarget,
   uploadFile,
@@ -85,6 +87,30 @@ function describeSuccess({ message, processed_count: processedCount }) {
   }.`;
 }
 
+/**
+ * `GET /api/v1/upload/options` devolve só `id`/`name`. Saldo e tipo de conta já
+ * estão no cache de referência quando outra tela passou por aqui: aproveitamos
+ * sem request extra (`peekReferenceData`), mantendo `/upload` em 1 request.
+ */
+function enrichWithCachedAccounts(accounts) {
+  const cached = peekReferenceData("accounts");
+  if (!Array.isArray(cached) || cached.length === 0) return accounts;
+
+  const byId = new Map(cached.map((account) => [String(account.id), account]));
+
+  return accounts.map((account) => {
+    const full = byId.get(String(account.id));
+    if (!full) return account;
+
+    return { ...account, balance: full.balance, account_type: full.account_type };
+  });
+}
+
+/** `GET /api/v1/upload/options` devolve só `id`/`name`: saldo pode não vir. */
+function hasBalance(option) {
+  return option.balance !== undefined && option.balance !== null;
+}
+
 // Lista vazia estável: evita recriar o array a cada render (e reexecutar `useMemo`).
 const EMPTY_LIST = [];
 
@@ -104,17 +130,34 @@ export default function FileUpload() {
   const handleApiError = useApiErrorHandler(setError);
 
   /**
-   * Contas e cartões usados nos seletores de destino. Contas do tipo cartão têm
-   * tela própria (Cartões): nos extratos o alvo é sempre uma conta bancária
-   * (`Account::Savings`/`Account::Broker`).
+   * Opções do formulário em 1 request: `GET /api/v1/upload/options` (§ 8.2)
+   * devolve as origens (com `target`/`requires_account`), as contas já sem os
+   * cartões e os cartões, tudo ordenado por nome no backend.
+   *
+   * Fallback (endpoint indisponível): cache de referência de contas e cartões.
+   * Contas do tipo cartão têm tela própria (Cartões): nos extratos o alvo é
+   * sempre uma conta bancária (`Account::Savings`/`Account::Broker`).
    */
   const fetchOptions = useCallback(async () => {
+    try {
+      const options = await getUploadOptions();
+
+      // Resposta sem origens = endpoint fora do contrato: cai no fallback.
+      if (options.origins.length > 0) {
+        return { ...options, accounts: enrichWithCachedAccounts(options.accounts) };
+      }
+    } catch (err) {
+      // Só o 401 sobe para o `useAsyncData` (encerra a sessão pelo hook de erro).
+      if (parseApiError(err).unauthorized) throw err;
+    }
+
     const [accountsData, cardsData] = await Promise.all([
       getAccountsReference(),
       getCardsReference(),
     ]);
 
     return {
+      origins: null,
       accounts: sortByName(
         accountsData.filter((account) => account.account_type !== CARD_ACCOUNT_TYPE)
       ),
@@ -134,9 +177,12 @@ export default function FileUpload() {
 
   const accounts = options?.accounts ?? EMPTY_LIST;
   const cards = options?.cards ?? EMPTY_LIST;
+  // Origens do backend (§ 8.2) mandam no `label`/`target`/`requires_account`;
+  // a lista local é o fallback.
+  const origins = options?.origins?.length ? options.origins : FILE_ORIGIN_OPTIONS;
 
-  const target = origin ? originTarget(origin) : null;
-  const requiresAccount = Boolean(origin) && originRequiresAccount(origin);
+  const target = origin ? originTarget(origin, origins) : null;
+  const requiresAccount = Boolean(origin) && originRequiresAccount(origin, origins);
 
   const targetOptions = useMemo(() => {
     if (target === "card") return cards;
@@ -229,8 +275,8 @@ export default function FileUpload() {
       setFile(null);
       setFileInputKey((key) => key + 1);
 
-      // Saldos e faturas mudaram: `uploadFile` já invalidou o cache de referência,
-      // então basta recarregar as opções sem piscar a tela.
+      // Saldos e faturas mudaram: `uploadFile` já invalidou o cache de referência
+      // (usado pelo fallback), então basta recarregar as opções sem piscar a tela.
       await loadOptions({ silent: true });
     } catch (err) {
       const parsed = parseApiError(
@@ -313,7 +359,7 @@ export default function FileUpload() {
                 disabled={submitting}
               >
                 <option value="">Selecione a origem</option>
-                {FILE_ORIGIN_OPTIONS.map((option) => (
+                {origins.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
@@ -347,8 +393,8 @@ export default function FileUpload() {
                   targetOptions.map((option) => (
                     <option key={option.id} value={option.id}>
                       {option.name}
-                      {` · ${formatCurrency(option.balance)}`}
-                      {target === "account"
+                      {hasBalance(option) ? ` · ${formatCurrency(option.balance)}` : ""}
+                      {target === "account" && option.account_type
                         ? ` · ${accountTypeLabel(option.account_type)}`
                         : ""}
                     </option>

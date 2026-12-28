@@ -1,8 +1,10 @@
 // src/services/files.js
 import api from "./api";
+import { extractResource, toArray } from "./normalizers";
 import { invalidateReferenceData } from "./referenceCache";
 
 const UPLOAD_PATH = "/api/v1/upload";
+const UPLOAD_OPTIONS_PATH = "/api/v1/upload/options";
 
 export const TRANSFERENCE_ORIGIN = "transference";
 
@@ -21,18 +23,76 @@ export const FILE_ORIGIN_OPTIONS = [
   { value: TRANSFERENCE_ORIGIN, label: "Transferências", target: "none" },
 ];
 
-function findOrigin(origin) {
-  return FILE_ORIGIN_OPTIONS.find((option) => option.value === origin) ?? null;
+function findOrigin(origin, origins = FILE_ORIGIN_OPTIONS) {
+  return origins.find((option) => option.value === origin) ?? null;
 }
 
 /** Recurso necessário para a origem: `"card"`, `"account"` ou `"none"`. */
-export function originTarget(origin) {
-  return findOrigin(origin)?.target ?? "account";
+export function originTarget(origin, origins = FILE_ORIGIN_OPTIONS) {
+  return findOrigin(origin, origins)?.target ?? "account";
 }
 
 /** `upload[account_id]` é obrigatório em todas as origens, exceto `transference`. */
-export function originRequiresAccount(origin) {
-  return originTarget(origin) !== "none";
+export function originRequiresAccount(origin, origins = FILE_ORIGIN_OPTIONS) {
+  // `GET /api/v1/upload/options` já manda `requires_account` explícito; a regra
+  // derivada do `target` só vale para a lista local (fallback).
+  const option = findOrigin(origin, origins);
+  if (typeof option?.requires_account === "boolean") return option.requires_account;
+
+  return originTarget(origin, origins) !== "none";
+}
+
+/**
+ * `GET /api/v1/upload/options` (`api-backend-changes.md` § 8.2) — JSON plano
+ * `{ data: { origins, accounts, cards } }`. As contas já vêm sem os cartões e
+ * tanto contas quanto cartões vêm ordenados por nome no backend.
+ *
+ * `origins` carrega o `target` e o `requires_account` de cada origem, então a
+ * tela não precisa duplicar essas regras (`FILE_ORIGIN_OPTIONS` é só o
+ * fallback local quando o endpoint não está disponível).
+ */
+function normalizeOriginOption(item) {
+  if (!item || typeof item !== "object") return null;
+
+  const value = item.value ?? item.origin ?? null;
+  if (!value) return null;
+
+  const target = item.target ?? "account";
+
+  return {
+    value: String(value),
+    label: item.label ?? String(value),
+    target,
+    requires_account:
+      typeof item.requires_account === "boolean"
+        ? item.requires_account
+        : target !== "none",
+  };
+}
+
+function normalizeTargetOption(item) {
+  if (!item || typeof item !== "object") return null;
+
+  const id = item.id ?? null;
+  if (id === null || id === undefined) return null;
+
+  return { id, name: item.name ?? `#${id}` };
+}
+
+export function normalizeUploadOptions(data) {
+  const source = data ?? {};
+
+  return {
+    origins: toArray(source.origins).map(normalizeOriginOption).filter(Boolean),
+    accounts: toArray(source.accounts).map(normalizeTargetOption).filter(Boolean),
+    cards: toArray(source.cards).map(normalizeTargetOption).filter(Boolean),
+  };
+}
+
+/** Origens, contas e cartões do formulário de upload em 1 request. */
+export async function getUploadOptions() {
+  const response = await api.get(UPLOAD_OPTIONS_PATH);
+  return normalizeUploadOptions(extractResource(response.data));
 }
 
 /**

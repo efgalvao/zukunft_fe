@@ -39,18 +39,11 @@ function normalizeCard(item) {
     type: accountType,
     balance: attributes.balance ?? "0.00",
     expenses_by_category: normalizeExpensesByCategory(attributes.expenses_by_category),
+    // Campos aditivos do contrato (`api-backend-changes.md` § 4.3) já calculados
+    // pelo backend e enviados no `show`.
+    invoice_total: attributes.invoice_total ?? "0.00",
+    expenses_count: attributes.expenses_count ?? null,
   };
-
-  // Campos aditivos do contrato (`api-backend-changes.md` § 4.3) só entram
-  // quando o backend os entrega (`show`): a ausência da chave é o sinal de
-  // backend antigo → `cardInvoiceTotal` cai no fallback `invoiceTotal`.
-  if ("invoice_total" in attributes) {
-    card.invoice_total = attributes.invoice_total ?? null;
-  }
-
-  if ("expenses_count" in attributes) {
-    card.expenses_count = attributes.expenses_count ?? null;
-  }
 
   return card;
 }
@@ -108,30 +101,12 @@ export async function deleteCard(id) {
 }
 
 /**
- * Soma os totais de `expenses_by_category` (strings com 2 casas decimais).
- * Fallback enquanto o backend não entrega `invoice_total` (§ 4.3).
- */
-export function invoiceTotal(expensesByCategory) {
-  if (!expensesByCategory || typeof expensesByCategory !== "object") return 0;
-
-  return Object.values(expensesByCategory).reduce((total, value) => {
-    const amount = Number(value);
-    return Number.isFinite(amount) ? total + amount : total;
-  }, 0);
-}
-
-/**
- * Total da fatura de um cartão: usa `invoice_total` do payload
- * (`api-backend-changes.md` § 4.3) quando entregue; senão soma
- * `expenses_by_category` no FE (mesmo resultado do backend).
+ * Total da fatura do cartão em número: `invoice_total`
+ * (`api-backend-changes.md` § 4.3), já calculado pelo backend no `show`.
  */
 export function cardInvoiceTotal(card) {
-  if (card?.invoice_total != null) {
-    const value = Number(card.invoice_total);
-    if (Number.isFinite(value)) return value;
-  }
-
-  return invoiceTotal(card?.expenses_by_category);
+  const value = Number(card?.invoice_total ?? 0);
+  return Number.isFinite(value) ? value : 0;
 }
 
 /**

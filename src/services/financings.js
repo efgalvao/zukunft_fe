@@ -114,31 +114,15 @@ function normalizeFinancing(item) {
     installments: Number(attributes.installments ?? 0),
     borrowed_value: attributes.borrowed_value ?? "0.00",
     payments,
-  };
-
-  // Agregados do § 6.1 (index/show/create/update). As propriedades só existem
-  // quando o backend as envia: backend antigo -> a tela cai no cálculo local.
-  if ("paid_total" in attributes) {
-    financing.paid_total = attributes.paid_total ?? "0.00";
-  }
-
-  if ("remaining_total" in attributes) {
-    financing.remaining_total = attributes.remaining_total ?? "0.00";
-  }
-
-  if ("progress_percentage" in attributes) {
+    // Agregados do § 6.1 (index/show/create/update) já calculados pelo backend.
+    paid_total: attributes.paid_total ?? "0.00",
+    remaining_total: attributes.remaining_total ?? "0.00",
     // `null` quando `borrowed_value` é zero.
-    financing.progress_percentage = attributes.progress_percentage;
-  }
-
-  // Campos exclusivos do `show` (§ 6.2).
-  if ("installments_paid" in attributes) {
-    financing.installments_paid = Number(attributes.installments_paid ?? 0);
-  }
-
-  if ("next_installment" in attributes) {
-    financing.next_installment = normalizeNextInstallment(attributes.next_installment);
-  }
+    progress_percentage: attributes.progress_percentage ?? null,
+    // Campos exclusivos do `show` (§ 6.2).
+    installments_paid: Number(attributes.installments_paid ?? 0),
+    next_installment: normalizeNextInstallment(attributes.next_installment),
+  };
 
   return financing;
 }
@@ -290,22 +274,13 @@ function sumMoney(payments, field) {
   }, 0);
 }
 
-function sumParcels(payments, field) {
-  return payments.reduce((total, payment) => {
-    const parcels = Number(payment?.[field]);
-    return Number.isFinite(parcels) ? total + parcels : total;
-  }, 0);
-}
-
 /**
- * Resumo calculado no front. Continua sendo a fonte dos totais por componente
- * (que o backend não entrega) e o fallback dos agregados do § 6.1/§ 6.2 quando
- * o backend não os envia.
+ * Resumo calculado no front: fonte dos totais por componente (que o backend
+ * não entrega) e da contagem de pagamentos. Progresso e parcelas pagas vêm
+ * dos agregados do § 6.1/§ 6.2.
  */
-export function paymentsSummary(payments, installments = 0) {
+export function paymentsSummary(payments) {
   const list = Array.isArray(payments) ? payments : [];
-  const totalInstallments = Number(installments) || 0;
-  const paidParcels = sumParcels(list, "paid_parcels");
 
   const totalAmortized = sumMoney(list, "amortization");
   const totalInterest = sumMoney(list, "interest");
@@ -320,9 +295,6 @@ export function paymentsSummary(payments, installments = 0) {
 
   return {
     count: list.length,
-    paidParcels,
-    remainingParcels: Math.max(totalInstallments - paidParcels, 0),
-    progress: totalInstallments > 0 ? Math.min((paidParcels / totalInstallments) * 100, 100) : 0,
     totalAmortized,
     totalInterest,
     totalInsurance,
@@ -336,60 +308,40 @@ export function paymentsSummary(payments, installments = 0) {
 
 /**
  * Progresso financeiro exibido no card da listagem (§ 6.1): `paid_total`,
- * `remaining_total` e `progress_percentage` do backend. Devolve `null` quando
- * o backend ainda não entrega os agregados (o card fica como era antes).
+ * `remaining_total` e `progress_percentage` do backend.
  */
 export function financingProgress(financing) {
-  if (!financing || financing.paid_total === undefined) return null;
-
   return {
-    paidTotal: financing.paid_total,
-    remainingTotal: financing.remaining_total ?? "0.00",
-    progress: financing.progress_percentage ?? null,
+    paidTotal: financing?.paid_total ?? "0.00",
+    remainingTotal: financing?.remaining_total ?? "0.00",
+    progress: financing?.progress_percentage ?? null,
   };
 }
 
 /**
- * Visão derivada usada por `FinancingDetails.jsx`.
- *
- * Os agregados do § 6.2 (`paid_total`, `installments_paid`,
- * `progress_percentage` e `next_installment`) são a fonte da verdade quando o
- * backend os envia; sem eles (backend antigo) cai no cálculo local de
- * `paymentsSummary`.
+ * Visão derivada usada por `FinancingDetails.jsx`: os agregados do § 6.2
+ * (`paid_total`, `installments_paid`, `progress_percentage` e
+ * `next_installment`) são a única fonte de progresso/parcelas.
  */
 export function financingMetrics(financing) {
   const payments = sortPaymentsByDateDesc(financing?.payments ?? []);
   const installments = Number(financing?.installments) || 0;
-  const summary = paymentsSummary(payments, installments);
+  const summary = paymentsSummary(payments);
 
-  const paidParcels = financing?.installments_paid ?? summary.paidParcels;
-  const progress =
-    financing?.progress_percentage !== undefined
-      ? toNumber(financing.progress_percentage)
-      : summary.progress;
-
-  // Fallback local da próxima parcela: última parcela ordinária + 1.
-  const localNextParcel =
-    payments
-      .filter((payment) => payment.ordinary)
-      .reduce((last, payment) => Math.max(last, Number(payment.parcel) || 0), 0) + 1;
-
-  const nextInstallment =
-    financing?.next_installment !== undefined
-      ? financing.next_installment
-      : { parcel: localNextParcel, predicted_total: null };
+  const paidParcels = Number(financing?.installments_paid ?? 0);
+  const nextInstallment = financing?.next_installment ?? null;
 
   return {
     summary,
-    paidTotal: financing?.paid_total ?? summary.totalPaid,
+    paidTotal: financing?.paid_total ?? "0.00",
     paidParcels,
     remainingParcels: Math.max(installments - paidParcels, 0),
-    progress,
+    progress: toNumber(financing?.progress_percentage),
     lastPaymentDate: summary.lastPaymentDate,
     count: summary.count,
     // `null` quando todas as parcelas foram pagas (`next_installment: null`).
     nextInstallment,
-    nextParcel: nextInstallment?.parcel ?? localNextParcel,
+    nextParcel: nextInstallment?.parcel ?? null,
   };
 }
 

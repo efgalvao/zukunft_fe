@@ -2,10 +2,8 @@
 import api from "./api";
 import { normalizeTransaction } from "./transactions";
 import { attributesOf, extractList, extractResource, toArray } from "./normalizers";
-import { toNumber } from "../utils/format";
 
 const HOME_PATH = "/api/v1/home";
-const SUMMARY_PATH = "/api/v1/summary";
 const PAST_SUMMARY_PATH = "/api/v1/past_summary";
 const TRANSACTIONS_PATH = "/api/v1/transactions";
 const MONTH_REPORT_PATH = "/api/v1/download_month_report";
@@ -146,24 +144,18 @@ function normalizeShares(list) {
   }));
 }
 
-/** Soma de `total` em listas `[{ name, total }]` (fallback dos `totals` do backend). */
-function sumShares(list) {
-  return toArray(list).reduce((total, item) => total + toNumber(item?.total), 0);
-}
-
 /**
- * `totals` (`api-backend-changes.md` § 9.3): denominadores já calculados pelo
- * backend. Sem o campo, somamos as listas normalizadas para não zerar a tela.
- * `groups` = despesas por grupo (inclui lançamentos legados sem categoria) e
- * não é usado pela tela, por isso não tem fallback.
+ * `totals` (`api-backend-changes.md` § 9.3): denominadores calculados pelo
+ * backend. `groups` = despesas por grupo (inclui lançamentos legados sem
+ * categoria) e não é usado pela tela.
  */
-function normalizePeriodTotals(source, categoryData, groupData) {
+function normalizePeriodTotals(source) {
   const totals = source && typeof source === "object" ? source : {};
 
   return {
-    categories: totals.categories ?? sumShares(categoryData).toFixed(2),
+    categories: totals.categories ?? null,
     groups: totals.groups ?? null,
-    groups_with_invested: totals.groups_with_invested ?? sumShares(groupData).toFixed(2),
+    groups_with_invested: totals.groups_with_invested ?? null,
   };
 }
 
@@ -267,26 +259,15 @@ function normalizeSummary(source) {
   };
 }
 
-/** `GET /api/v1/summary` — resumo consolidado do mês corrente (dashboard). */
-export async function getSummary() {
-  const response = await api.get(SUMMARY_PATH);
-
-  return normalizeSummary(extractResource(response.data));
-}
-
 /**
  * `GET /api/v1/home` — usuário autenticado, período corrente e o bloco
- * `summary` (§ 9.1, mesmo payload de `GET /api/v1/summary`). Enquanto o backend
- * não enviar `summary`, cai para `GET /api/v1/summary`.
+ * `summary` (§ 9.1, mesmo payload de `GET /api/v1/summary`): dashboard inteiro
+ * em 1 request.
  */
 export async function getHome() {
   const response = await api.get(HOME_PATH);
   const data = extractResource(response.data) ?? {};
   const period = data.current_period ?? null;
-  const embeddedSummary =
-    data.summary && typeof data.summary === "object" && Object.keys(data.summary).length > 0
-      ? data.summary
-      : null;
 
   return {
     user: data.user ?? null,
@@ -297,7 +278,7 @@ export async function getHome() {
           label: period.label ?? "",
         }
       : null,
-    summary: embeddedSummary ? normalizeSummary(embeddedSummary) : await getSummary(),
+    summary: normalizeSummary(data.summary),
   };
 }
 
@@ -321,7 +302,7 @@ export async function getPastSummary({ month, year } = {}) {
     invested_variation: data.invested_variation ?? null,
     category_data: categoryData,
     group_data: groupData,
-    totals: normalizePeriodTotals(data.totals, categoryData, groupData),
+    totals: normalizePeriodTotals(data.totals),
     charts: {
       categories: data.charts?.categories ?? {},
       groups: data.charts?.groups ?? {},

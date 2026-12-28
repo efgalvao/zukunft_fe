@@ -141,8 +141,7 @@ export default function PastSummary() {
   const categoryData = data?.category_data ?? [];
   const groupData = data?.group_data ?? [];
   const hasContent = Boolean(report);
-  // `totals` vem do backend (§ 9.3); o serviço garante o fallback pela soma das
-  // listas quando o campo ainda não existe.
+  // `totals` vem do backend (§ 9.3): denominadores já calculados, sem soma no FE.
   const categoryTotal = toNumber(data?.totals?.categories);
   const groupTotal = toNumber(data?.totals?.groups_with_invested);
 

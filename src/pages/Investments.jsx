@@ -9,10 +9,9 @@ import {
   investmentTypeLabel,
 } from "../services/investments";
 import { getAccountsReference } from "../services/referenceData";
-import { parseApiError } from "../utils/apiErrors";
 import { useAsyncData } from "../hooks/useAsyncData";
 import InvestmentForm from "../components/InvestmentForm";
-import { formatCurrency, formatPercentage, formatShares, toNumber } from "../utils/format";
+import { formatCurrency, formatPercentage, formatShares } from "../utils/format";
 
 function sortAccountsByName(accounts) {
   return [...accounts].sort((a, b) =>
@@ -25,49 +24,6 @@ function clampPercentage(value) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return 0;
   return Math.min(100, Math.max(0, parsed));
-}
-
-/**
- * Fallback do resumo quando `GET /api/v1/investments/summary` (§ 7.1b) não está
- * disponível: mesmas somas e percentuais do backend, calculados sobre a listagem.
- */
-function summarizeInvestments(investments) {
-  const totals = investments.reduce(
-    (acc, investment) => ({
-      invested: acc.invested + toNumber(investment.invested_amount),
-      current: acc.current + toNumber(investment.current_amount),
-    }),
-    { invested: 0, current: 0 }
-  );
-
-  const balance = totals.current - totals.invested;
-  const byKind = new Map();
-
-  investments.forEach((investment) => {
-    const kind = investment.kind ?? "";
-    byKind.set(kind, (byKind.get(kind) ?? 0) + toNumber(investment.current_amount));
-  });
-
-  const allocation = [...byKind.entries()]
-    .map(([kind, kindBalance]) => ({
-      kind: kind || null,
-      kind_human: kind ? investmentKindLabel(kind) : "—",
-      balance: kindBalance,
-      percentage: totals.current > 0 ? (kindBalance / totals.current) * 100 : 0,
-    }))
-    .filter((entry) => entry.balance > 0)
-    .sort((a, b) => b.balance - a.balance);
-
-  return {
-    count: investments.length,
-    totals: {
-      invested_amount: totals.invested,
-      current_amount: totals.current,
-      balance,
-      earnings_percentage: totals.invested > 0 ? (balance / totals.invested) * 100 : 0,
-    },
-    allocation,
-  };
 }
 
 export default function Investments() {
@@ -103,27 +59,18 @@ export default function Investments() {
   });
 
   /**
-   * Resumo da carteira (§ 7.1b, JSON plano). É complementar: se o endpoint não
-   * existir/falhar, a tela soma a listagem (`summarizeInvestments`). Só o `401`
-   * sobe para o `useAsyncData`, que encerra a sessão pelo `useApiErrorHandler`.
+   * Resumo da carteira (§ 7.1b, JSON plano): totais e alocação já calculados
+   * pelo backend (`GET /api/v1/investments/summary`), sem somas no FE.
    */
-  const fetchSummary = useCallback(async () => {
-    try {
-      return await getInvestmentsSummary();
-    } catch (err) {
-      if (parseApiError(err).unauthorized) throw err;
-      return null;
-    }
-  }, []);
-
   const {
     data: summary,
+    error: summaryError,
     reload: loadSummary,
-  } = useAsyncData(fetchSummary, {
+  } = useAsyncData(getInvestmentsSummary, {
     fallbackMessage: "Erro ao carregar o resumo dos investimentos.",
   });
 
-  const displayError = error || accountsError;
+  const displayError = error || accountsError || summaryError;
 
   const handleCreateSuccess = async (created) => {
     setError(null);
@@ -134,8 +81,8 @@ export default function Investments() {
       await loadInvestments({ silent: true });
     }
 
-    // O novo investimento muda totais/alocação; sem o endpoint, o fallback local já cobre.
-    if (summary) await loadSummary({ silent: true });
+    // O novo investimento muda totais/alocação: recarregamos o resumo do backend.
+    await loadSummary({ silent: true });
 
     setSuccess(`Investimento "${created?.name || "novo"}" criado com sucesso.`);
     setIsCreating(false);
@@ -150,15 +97,16 @@ export default function Investments() {
     );
   }
 
-  // `summary` (backend) é a fonte principal; sem ele, soma a listagem como antes.
-  const portfolio = summary ?? summarizeInvestments(investments);
-  const showSummary = investments.length > 0;
-  const summaryItems = [
-    { label: "Valor investido", value: formatCurrency(portfolio.totals.invested_amount) },
-    { label: "Valor atual", value: formatCurrency(portfolio.totals.current_amount) },
-    { label: "Saldo", value: formatCurrency(portfolio.totals.balance) },
-    { label: "Rendimento", value: formatPercentage(portfolio.totals.earnings_percentage) },
-  ];
+  const portfolio = summary;
+  const showSummary = investments.length > 0 && Boolean(portfolio);
+  const summaryItems = portfolio
+    ? [
+        { label: "Valor investido", value: formatCurrency(portfolio.totals.invested_amount) },
+        { label: "Valor atual", value: formatCurrency(portfolio.totals.current_amount) },
+        { label: "Saldo", value: formatCurrency(portfolio.totals.balance) },
+        { label: "Rendimento", value: formatPercentage(portfolio.totals.earnings_percentage) },
+      ]
+    : [];
 
   return (
     <div className="page-container">

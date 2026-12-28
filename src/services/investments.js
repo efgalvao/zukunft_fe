@@ -330,8 +330,8 @@ function normalizeInvestmentsSummary(data) {
 }
 
 /**
- * Totais e alocação da carteira em 1 request (sem depender da listagem).
- * Enquanto o endpoint não existir, a tela soma `getInvestments()` como fallback.
+ * Totais e alocação da carteira em 1 request (sem depender da listagem):
+ * fonte única dos indicadores do portfólio na tela de investimentos.
  */
 export async function getInvestmentsSummary() {
   const response = await api.get(INVESTMENTS_SUMMARY_PATH);

@@ -1,8 +1,8 @@
 // src/pages/Cadastro.jsx
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useAuth } from "../contexts/AuthContext";
-// import { signup } from "../services/auth";
+import { useAuth } from "../contexts/authContext";
+import { parseApiError } from "../utils/apiErrors";
 
 export default function Cadastro() {
   const [name, setName] = useState("");
@@ -38,11 +38,13 @@ export default function Cadastro() {
         navigate("/login");
       }
     } catch (err) {
-      if (err.response?.data?.errors) {
-        setErrors(err.response.data.errors);
-      } else {
-        setErrors(["Não foi possível concluir o cadastro. Verifique o servidor Rails."]);
-      }
+      // `422` do Devise chega como `{ errors: [...] }`; o `parseApiError` junta
+      // tudo numa mensagem única ("msg1 · msg2"), padrão de erro do app.
+      const { message } = parseApiError(
+        err,
+        "Não foi possível concluir o cadastro. Verifique o servidor Rails."
+      );
+      setErrors([message]);
     } finally {
       setLoading(false);
     }
