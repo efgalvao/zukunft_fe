@@ -123,5 +123,7 @@ export async function payInvoice(cardId, { senderId, amount, date }) {
   }
 
   const response = await api.post(`${CARDS_PATH}/${cardId}/invoice`, { invoice });
+  // Pagar a fatura zera o saldo do cartão e debita a conta pagadora.
+  invalidateReferenceData(["cards", "accounts"]);
   return extractTransaction(response.data);
 }

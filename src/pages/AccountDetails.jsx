@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Landmark,
@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 import {
   getAccount,
-  getAccounts,
   consolidateReport,
   getCurrentAccountReport,
   getAccountReports,
@@ -31,10 +30,12 @@ import {
   investmentTypeLabel,
   assetClassLabel,
 } from "../services/investments";
+import { getAccountsReference } from "../services/referenceData";
 import TransferForm from "../components/TransferForm";
 import InvestmentForm from "../components/InvestmentForm";
 import LineChart from "../components/LineChart";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import {
   formatCurrency,
   formatDate,
@@ -76,26 +77,22 @@ function formatMonthLabel(dateString) {
   return `${MONTH_LABELS[date.getMonth()]}/${String(date.getFullYear()).slice(2)}`;
 }
 
+// Lista vazia estável: evita recriar o array a cada render (e reexecutar `useMemo`).
+const EMPTY_LIST = [];
+
 export default function AccountDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
 
-  const [account, setAccount] = useState(null);
-  const [accounts, setAccounts] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [accountsError, setAccountsError] = useState(null);
   const [success, setSuccess] = useState(null);
   const [isTransferring, setIsTransferring] = useState(false);
 
-  const [report, setReport] = useState(null);
-  const [pastReports, setPastReports] = useState([]);
   const [reportDate, setReportDate] = useState(today);
   const [consolidating, setConsolidating] = useState(false);
-  const [reportLoading, setReportLoading] = useState(true);
   const [reportError, setReportError] = useState(null);
 
-  const [investments, setInvestments] = useState([]);
-  const [investmentsLoading, setInvestmentsLoading] = useState(false);
   const [investmentsError, setInvestmentsError] = useState(null);
   const [isCreatingInvestment, setIsCreatingInvestment] = useState(false);
   const [updatingQuotes, setUpdatingQuotes] = useState(false);
@@ -107,120 +104,99 @@ export default function AccountDetails() {
   });
 
   const handleApiError = useApiErrorHandler(setError);
-  // Erros do relatório ficam em um estado próprio para não derrubar o cabeçalho
-  // da conta, mas mantendo o mesmo tratamento de 401 (`signOut` + /login).
-  const handleReportError = useApiErrorHandler(setReportError);
-  const handleInvestmentsError = useApiErrorHandler(setInvestmentsError);
+
+  const fetchAccount = useCallback(() => getAccount(id), [id]);
+
+  const {
+    data: account,
+    loading,
+    reload: loadAccount,
+  } = useAsyncData(fetchAccount, {
+    deps: [id],
+    initialData: null,
+    fallbackMessage: "Erro ao carregar detalhes da conta. Tente novamente mais tarde.",
+    onError: setError,
+  });
 
   const isBrokerAccount = (account?.account_type || account?.type) === "Account::Broker";
 
-  const loadAccount = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await getAccount(id);
-      setAccount(data);
-    } catch (err) {
-      handleApiError(err, "Erro ao carregar detalhes da conta. Tente novamente mais tarde.");
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [id, handleApiError]);
+  const fetchAccounts = useCallback((options) => getAccountsReference(options), []);
 
-  const loadAccounts = useCallback(async () => {
-    try {
-      const data = await getAccounts();
-      setAccounts(data);
-    } catch (err) {
-      handleApiError(err, "Erro ao carregar as contas disponíveis para transferência.");
-      console.error(err);
-    }
-  }, [handleApiError]);
+  const { data: accounts, reload: loadAccounts } = useAsyncData(fetchAccounts, {
+    initialData: [],
+    fallbackMessage: "Erro ao carregar as contas disponíveis para transferência.",
+    onError: setAccountsError,
+  });
+
+  // Depois de um 404 de conta removida o cache de referência pode estar
+  // desatualizado: `force` refaz a consulta e regrava o cache, sem piscar o loading.
+  const refreshAccounts = useCallback(async () => {
+    await loadAccounts({ silent: true, force: true });
+  }, [loadAccounts]);
 
   /**
    * Relatório do mês corrente + histórico da conta (últimos 12 meses).
-   * `silent` evita piscar o skeleton em recarregamentos disparados por ações.
    */
-  const loadReports = useCallback(
-    async ({ silent = false } = {}) => {
-      try {
-        if (!silent) setReportLoading(true);
-        setReportError(null);
+  const fetchReports = useCallback(async () => {
+    const [currentReport, history] = await Promise.all([
+      getCurrentAccountReport(id),
+      getAccountReports(id),
+    ]);
 
-        const [currentReport, history] = await Promise.all([
-          getCurrentAccountReport(id),
-          getAccountReports(id),
-        ]);
+    return { report: currentReport, pastReports: history };
+  }, [id]);
 
-        setReport(currentReport);
-        setPastReports(history);
-      } catch (err) {
-        handleReportError(
-          err,
-          "Erro ao carregar o relatório da conta. Tente novamente mais tarde."
-        );
-        console.error(err);
-      } finally {
-        setReportLoading(false);
-      }
-    },
-    [id, handleReportError]
-  );
+  const {
+    data: reports,
+    setData: setReports,
+    loading: reportLoading,
+    reload: loadReports,
+  } = useAsyncData(fetchReports, {
+    deps: [id],
+    initialData: null,
+    fallbackMessage: "Erro ao carregar o relatório da conta. Tente novamente mais tarde.",
+    onError: setReportError,
+  });
+
+  const report = reports?.report ?? null;
+  const pastReports = reports?.pastReports ?? EMPTY_LIST;
 
   /**
    * Investimentos da conta. A API (`GET /api/v1/investments`) não aceita filtro
    * por conta e devolve apenas investimentos não liquidados, então filtramos no
    * cliente pelo `account_id` desta conta.
+   *
+   * Fora de contas corretoras nada é carregado (`null`), o que também mantém o
+   * estado de carregamento até a conta chegar e o tipo ser conhecido.
    */
-  const loadInvestments = useCallback(
-    async ({ silent = false } = {}) => {
-      try {
-        if (!silent) setInvestmentsLoading(true);
-        setInvestmentsError(null);
+  const fetchInvestments = useCallback(async () => {
+    if (!isBrokerAccount) return null;
 
-        const data = await getInvestments();
-        setInvestments(
-          data.filter((investment) => String(investment.account_id) === String(id))
-        );
-      } catch (err) {
-        handleInvestmentsError(
-          err,
-          "Erro ao carregar os investimentos da conta. Tente novamente mais tarde."
-        );
-        console.error(err);
-      } finally {
-        setInvestmentsLoading(false);
-      }
-    },
-    [id, handleInvestmentsError]
-  );
+    const data = await getInvestments();
+    return data.filter((investment) => String(investment.account_id) === String(id));
+  }, [id, isBrokerAccount]);
 
-  useEffect(() => {
-    // Mesmo padrão adotado em Categories.jsx: busca inicial em função async no efeito
-    async function fetchData() {
-      await Promise.all([loadAccount(), loadAccounts(), loadReports()]);
-    }
+  const {
+    data: investmentsData,
+    setData: setInvestments,
+    loading: investmentsRequestLoading,
+    reload: loadInvestments,
+  } = useAsyncData(fetchInvestments, {
+    deps: [id, isBrokerAccount],
+    initialData: null,
+    fallbackMessage: "Erro ao carregar os investimentos da conta. Tente novamente mais tarde.",
+    onError: setInvestmentsError,
+  });
 
-    fetchData();
-  }, [loadAccount, loadAccounts, loadReports]);
-
-  useEffect(() => {
-    if (!isBrokerAccount) return;
-
-    async function fetchInvestments() {
-      await loadInvestments();
-    }
-
-    fetchInvestments();
-  }, [isBrokerAccount, loadInvestments]);
+  const investments = investmentsData ?? EMPTY_LIST;
+  const investmentsLoading = isBrokerAccount && (investmentsRequestLoading || investmentsData === null);
 
   const handleInvestmentCreated = async (created) => {
     setSuccess(`Investimento "${created?.name || "novo"}" criado com sucesso.`);
     setIsCreatingInvestment(false);
 
     if (created && String(created.account_id) === String(id)) {
-      setInvestments((prev) => [...prev, created]);
+      setInvestments((prev) => [...(prev ?? []), created]);
     } else {
       await loadInvestments({ silent: true });
     }
@@ -244,7 +220,7 @@ export default function AccountDetails() {
       if (updated.length > 0) {
         // Os itens de `updated` já vêm no formato completo do investimento.
         setInvestments((prev) =>
-          prev.map(
+          (prev ?? []).map(
             (investment) =>
               updated.find((item) => String(item.id) === String(investment.id)) ??
               investment
@@ -320,7 +296,7 @@ export default function AccountDetails() {
 
     try {
       const data = await consolidateReport(id, reportDate);
-      setReport(data);
+      setReports((prev) => ({ report: data, pastReports: prev?.pastReports ?? [] }));
       setSuccess("Relatório consolidado com sucesso.");
 
       // O saldo da conta e o histórico mudam junto com a consolidação.
@@ -431,7 +407,9 @@ export default function AccountDetails() {
         </div>
       </header>
 
-      {error && <div className="error-message">{error}</div>}
+      {(error || accountsError) && (
+        <div className="error-message">{error || accountsError}</div>
+      )}
 
       {success && (
         <div className="success-message">
@@ -446,7 +424,7 @@ export default function AccountDetails() {
           defaultSenderId={account?.id}
           onCancel={() => setIsTransferring(false)}
           onSuccess={handleTransferSuccess}
-          onStaleAccounts={loadAccounts}
+          onStaleAccounts={refreshAccounts}
         />
       )}
 
@@ -483,7 +461,7 @@ export default function AccountDetails() {
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => loadReports()}
+                onClick={() => loadReports({ silent: true, force: true })}
                 disabled={reportLoading}
               >
                 {reportLoading ? (
@@ -614,7 +592,7 @@ export default function AccountDetails() {
                   <button
                     type="button"
                     className="btn-secondary btn-section-action"
-                    onClick={() => loadInvestments()}
+                    onClick={() => loadInvestments({ silent: true, force: true })}
                     disabled={investmentsLoading}
                   >
                     {investmentsLoading ? (

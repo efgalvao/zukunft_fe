@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import {
   BarChart3,
   Loader2,
@@ -22,6 +22,7 @@ import {
 } from "../services/home";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import DonutChart from "../components/DonutChart";
 import { formatCurrency, formatSignedPercentage } from "../utils/format";
 
@@ -80,8 +81,6 @@ function VariationItem({ label, value, invert = false }) {
 export default function PastSummary() {
   const [month, setMonth] = useState(CURRENT_MONTH);
   const [year, setYear] = useState(CURRENT_YEAR);
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(null);
@@ -89,32 +88,25 @@ export default function PastSummary() {
 
   const handleApiError = useApiErrorHandler(setError);
 
-  const loadSummary = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
+  const fetchSummary = useCallback(async () => {
+    setError(null);
+    return getPastSummary({ month, year });
+  }, [month, year]);
 
-      const summary = await getPastSummary({ month, year });
-      setData(summary);
-    } catch (err) {
-      // Em erro (ex.: 422 "Período inválido") limpamos o conteúdo anterior para
-      // não exibir dados de outro período junto com a mensagem de erro.
-      setData(null);
-      handleApiError(err, "Erro ao carregar o resumo do período. Tente novamente.");
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [month, year, handleApiError]);
+  const {
+    data: summaryData,
+    loading,
+    reload: loadSummary,
+  } = useAsyncData(fetchSummary, {
+    deps: [month, year],
+    initialData: null,
+    fallbackMessage: "Erro ao carregar o resumo do período. Tente novamente.",
+    onError: setError,
+  });
 
-  useEffect(() => {
-    // Mesmo padrão adotado nas demais telas: busca em função async no efeito
-    async function fetchData() {
-      await loadSummary();
-    }
-
-    fetchData();
-  }, [loadSummary]);
+  // Em erro (ex.: 422 "Período inválido") escondemos o conteúdo anterior para
+  // não exibir dados de outro período junto com a mensagem de erro.
+  const data = error ? null : summaryData;
 
   const periodText = `${monthLabel(month)} de ${year}`;
 
@@ -213,7 +205,7 @@ export default function PastSummary() {
           <button
             type="button"
             className="btn-secondary"
-            onClick={() => loadSummary()}
+            onClick={() => loadSummary({ silent: true, force: true })}
             disabled={loading}
           >
             <RefreshCw size={18} className={loading ? "animate-spin" : ""} />

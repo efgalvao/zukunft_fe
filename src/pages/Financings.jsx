@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { HandCoins, Loader2, Plus, X, Trash2, CheckCircle2, Eye } from "lucide-react";
 import {
@@ -9,6 +9,7 @@ import {
 } from "../services/financings";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency } from "../utils/format";
 
 const EMPTY_FORM = { name: "", borrowed_value: "", installments: "" };
@@ -22,10 +23,19 @@ function formatInstallments(value) {
 export default function Financings() {
   const navigate = useNavigate();
 
-  const [financings, setFinancings] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+
+  const {
+    data: financings,
+    setData: setFinancings,
+    loading,
+    reload: loadFinancings,
+  } = useAsyncData(getFinancings, {
+    initialData: [],
+    fallbackMessage: "Erro ao carregar financiamentos. Tente novamente mais tarde.",
+    onError: setError,
+  });
 
   const handleApiError = useApiErrorHandler(setError);
 
@@ -43,29 +53,6 @@ export default function Financings() {
 
   // Exclusão (carregamento por item)
   const [deletingId, setDeletingId] = useState(null);
-
-  const loadFinancings = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await getFinancings();
-      setFinancings(data);
-    } catch (err) {
-      handleApiError(err, "Erro ao carregar financiamentos. Tente novamente mais tarde.");
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [handleApiError]);
-
-  useEffect(() => {
-    // Mesmo padrão adotado em Cards.jsx: busca inicial em função async no efeito
-    async function fetchFinancings() {
-      await loadFinancings();
-    }
-
-    fetchFinancings();
-  }, [loadFinancings]);
 
   const handleFormError = useCallback(
     (err, setFieldErrors, fallbackMessage) => {

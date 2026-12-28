@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Target, Loader2, ArrowLeft, CheckCircle2, Save, PieChart } from "lucide-react";
 import {
@@ -8,6 +8,7 @@ import {
 } from "../services/portfolio";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency, formatPercentage } from "../utils/format";
 
 // Mantém as barras dentro do track quando a API devolve percentuais fora de 0–100.
@@ -39,40 +40,29 @@ function buildFormValues(report) {
 export default function PortfolioTargets() {
   const navigate = useNavigate();
 
-  const [report, setReport] = useState(null);
   const [form, setForm] = useState({});
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
   const handleApiError = useApiErrorHandler(setError);
 
-  const loadTargets = useCallback(
-    async (silent = false) => {
-      try {
-        if (!silent) setLoading(true);
-        setError(null);
-        const data = await getPortfolioTargets();
-        setReport(data);
-        setForm(buildFormValues(data));
-      } catch (err) {
-        handleApiError(err, "Erro ao carregar as metas do portfólio. Tente novamente mais tarde.");
-        console.error(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [handleApiError]
-  );
+  const {
+    data: report,
+    setData: setReport,
+    loading,
+    reload: loadTargets,
+  } = useAsyncData(getPortfolioTargets, {
+    initialData: null,
+    fallbackMessage: "Erro ao carregar as metas do portfólio. Tente novamente mais tarde.",
+    onError: setError,
+  });
 
+  // O formulário espelha as metas carregadas/salvas (antes era feito no `loadTargets`).
   useEffect(() => {
-    async function fetchData() {
-      await loadTargets();
-    }
-
-    fetchData();
-  }, [loadTargets]);
+    // eslint-disable-next-line react/set-state-in-effect
+    setForm(buildFormValues(report));
+  }, [report]);
 
   const hasTargets = (report?.targets?.length ?? 0) > 0;
 
@@ -109,7 +99,7 @@ export default function PortfolioTargets() {
         setReport(saved);
         setForm(buildFormValues(saved));
       } else {
-        await loadTargets(true);
+        await loadTargets({ silent: true });
       }
 
       setSuccess(hasTargets ? "Metas atualizadas com sucesso." : "Metas criadas com sucesso.");

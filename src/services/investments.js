@@ -3,6 +3,7 @@ import api from "./api";
 import { toMoneyString } from "./financings";
 import { TRANSACTION_GROUP_OPTIONS } from "./transactions";
 import { attributesOf, extractList, normalizeResource, resourceId } from "./normalizers";
+import { invalidateReferenceData } from "./referenceCache";
 
 const INVESTMENTS_PATH = "/api/v1/investments";
 
@@ -296,6 +297,8 @@ export async function createInvestment(payload) {
   const response = await api.post(INVESTMENTS_PATH, {
     investment: buildInvestmentPayload(payload, { includeType: true }),
   });
+  // Aporte/resgate mexem no saldo da conta vinculada ao investimento.
+  invalidateReferenceData("accounts");
   return extractInvestment(response.data);
 }
 
@@ -303,6 +306,7 @@ export async function updateInvestment(id, payload) {
   const response = await api.patch(`${INVESTMENTS_PATH}/${id}`, {
     investment: buildInvestmentPayload(payload),
   });
+  invalidateReferenceData("accounts");
   return extractInvestment(response.data);
 }
 
@@ -312,6 +316,7 @@ export async function updateInvestment(id, payload) {
  */
 export async function updateQuote(id) {
   const response = await api.post(`${INVESTMENTS_PATH}/${id}/update_quote`);
+  invalidateReferenceData("accounts");
   return extractInvestment(response.data);
 }
 
@@ -320,6 +325,7 @@ export async function updateQuote(id) {
  */
 export async function liquidateInvestment(id) {
   const response = await api.post(`${INVESTMENTS_PATH}/${id}/liquidate`);
+  invalidateReferenceData("accounts");
   return extractInvestment(response.data);
 }
 
@@ -332,6 +338,7 @@ export async function createNegotiation(investmentId, payload) {
   const response = await api.post(subResourcePath(investmentId, "negotiations"), {
     negotiation: buildNegotiationPayload(payload),
   });
+  invalidateReferenceData("accounts");
   return extractRecord(response.data, "negotiation", normalizeNegotiation);
 }
 
@@ -344,6 +351,7 @@ export async function createPosition(investmentId, payload) {
   const response = await api.post(subResourcePath(investmentId, "positions"), {
     position: buildPositionPayload(payload),
   });
+  invalidateReferenceData("accounts");
   return extractRecord(response.data, "position", normalizePosition);
 }
 
@@ -356,6 +364,7 @@ export async function createDividend(investmentId, payload) {
   const response = await api.post(subResourcePath(investmentId, "dividends"), {
     dividend: buildDividendPayload(payload),
   });
+  invalidateReferenceData("accounts");
   return extractRecord(response.data, "dividend", normalizeDividend);
 }
 
@@ -370,5 +379,6 @@ export async function createInterestOnEquity(investmentId, payload) {
   const response = await api.post(subResourcePath(investmentId, "interest_on_equities"), {
     interest_on_equity: buildInterestOnEquityPayload(payload),
   });
+  invalidateReferenceData("accounts");
   return extractRecord(response.data, "interest_on_equity", normalizeInterestOnEquity);
 }

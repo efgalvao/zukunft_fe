@@ -24,6 +24,7 @@ import {
 } from "../services/financings";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency, formatDate, today } from "../utils/format";
 
 function emptyPayment() {
@@ -44,12 +45,43 @@ export default function FinancingDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
 
-  const [financing, setFinancing] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
 
   const handleApiError = useApiErrorHandler(setError);
+
+  const NOT_FOUND_MESSAGE =
+    "Financiamento não encontrado. Ele pode ter sido removido ou pertence a outro usuário.";
+
+  /**
+   * `404` vira `null` (não é erro de carregamento): a tela mostra o estado
+   * "não encontrado" com essa mensagem, como antes da migração.
+   */
+  const fetchFinancing = useCallback(async () => {
+    try {
+      return await getFinancing(id);
+    } catch (err) {
+      const parsed = parseApiError(
+        err,
+        "Erro ao carregar detalhes do financiamento. Tente novamente mais tarde."
+      );
+
+      if (parsed.status === 404) return null;
+
+      throw err;
+    }
+  }, [id]);
+
+  const {
+    data: financing,
+    loading,
+    reload: loadFinancing,
+  } = useAsyncData(fetchFinancing, {
+    deps: [id],
+    initialData: null,
+    fallbackMessage: "Erro ao carregar detalhes do financiamento. Tente novamente mais tarde.",
+    onError: setError,
+  });
 
   // Formulário de pagamento (criação e edição usam o mesmo painel)
   const [showForm, setShowForm] = useState(false);
@@ -63,48 +95,6 @@ export default function FinancingDetails() {
 
   // Exclusão (carregamento por item)
   const [deletingId, setDeletingId] = useState(null);
-
-  const loadFinancing = useCallback(
-    async (silent = false) => {
-      try {
-        if (!silent) setLoading(true);
-        setError(null);
-        const data = await getFinancing(id);
-        setFinancing(data);
-      } catch (err) {
-        const parsed = parseApiError(
-          err,
-          "Erro ao carregar detalhes do financiamento. Tente novamente mais tarde."
-        );
-
-        if (parsed.status === 404) {
-          setFinancing(null);
-          setError(
-            "Financiamento não encontrado. Ele pode ter sido removido ou pertence a outro usuário."
-          );
-        } else {
-          handleApiError(
-            err,
-            "Erro ao carregar detalhes do financiamento. Tente novamente mais tarde."
-          );
-        }
-
-        console.error(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [id, handleApiError]
-  );
-
-  useEffect(() => {
-    // Mesmo padrão adotado em CardDetails.jsx: busca inicial em função async no efeito
-    async function fetchFinancing() {
-      await loadFinancing();
-    }
-
-    fetchFinancing();
-  }, [loadFinancing]);
 
   useEffect(() => {
     if (showForm) {
@@ -211,7 +201,7 @@ export default function FinancingDetails() {
       }
 
       closeForm();
-      await loadFinancing(true);
+      await loadFinancing({ silent: true });
     } catch (err) {
       const parsed = parseApiError(err, "Erro ao salvar o pagamento. Tente novamente.");
 
@@ -248,7 +238,7 @@ export default function FinancingDetails() {
     try {
       await deletePayment(id, payment.id);
       setSuccess(`Pagamento de ${formatDate(payment.payment_date)} excluído com sucesso.`);
-      await loadFinancing(true);
+      await loadFinancing({ silent: true });
     } catch (err) {
       const parsed = parseApiError(err, "Erro ao excluir pagamento. Tente novamente.");
 
@@ -307,7 +297,7 @@ export default function FinancingDetails() {
       {!financing && !loading && (
         <div className="empty-panel">
           <HandCoins size={48} opacity={0.2} />
-          <p>Não foi possível exibir os dados deste financiamento.</p>
+          <p>{error || NOT_FOUND_MESSAGE}</p>
           <button className="btn-secondary btn-back" onClick={() => navigate("/financings")}>
             <ArrowLeft size={18} />
             <span>Voltar para Financiamentos</span>

@@ -1,6 +1,7 @@
 // src/services/financings.js
 import api from "./api";
 import { attributesOf, extractList, normalizeResource, resourceId } from "./normalizers";
+import { invalidateReferenceData } from "./referenceCache";
 
 const FINANCINGS_PATH = "/api/v1/financings";
 
@@ -205,6 +206,8 @@ export async function createPayment(financingId, payload) {
   const response = await api.post(paymentsPath(financingId), {
     payment: buildPaymentPayload(payload),
   });
+  // Pagamento de financiamento debita a conta vinculada.
+  invalidateReferenceData("accounts");
   return extractPayment(response.data);
 }
 
@@ -212,11 +215,13 @@ export async function updatePayment(financingId, paymentId, payload) {
   const response = await api.patch(`${paymentsPath(financingId)}/${paymentId}`, {
     payment: buildPaymentPayload(payload),
   });
+  invalidateReferenceData("accounts");
   return extractPayment(response.data);
 }
 
 export async function deletePayment(financingId, paymentId) {
   await api.delete(`${paymentsPath(financingId)}/${paymentId}`);
+  invalidateReferenceData("accounts");
 }
 
 /**

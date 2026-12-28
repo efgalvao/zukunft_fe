@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   CreditCard,
@@ -9,18 +9,29 @@ import {
   Receipt,
   CheckCircle2,
 } from "lucide-react";
-import { getCards, createCard, updateCard, deleteCard } from "../services/cards";
+import { createCard, updateCard, deleteCard } from "../services/cards";
+import { getCardsReference } from "../services/referenceData";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency } from "../utils/format";
 
 export default function Cards() {
   const navigate = useNavigate();
 
-  const [cards, setCards] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+
+  const {
+    data: cards,
+    setData: setCards,
+    loading,
+    reload: loadCards,
+  } = useAsyncData(getCardsReference, {
+    initialData: [],
+    fallbackMessage: "Erro ao carregar cartões. Tente novamente mais tarde.",
+    onError: setError,
+  });
 
   const handleApiError = useApiErrorHandler(setError);
 
@@ -38,29 +49,6 @@ export default function Cards() {
 
   // Exclusão (carregamento por item)
   const [deletingId, setDeletingId] = useState(null);
-
-  const loadCards = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await getCards();
-      setCards(data);
-    } catch (err) {
-      handleApiError(err, "Erro ao carregar cartões. Tente novamente mais tarde.");
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [handleApiError]);
-
-  useEffect(() => {
-    // Mesmo padrão adotado em Accounts.jsx: busca inicial em função async no efeito
-    async function fetchCards() {
-      await loadCards();
-    }
-
-    fetchCards();
-  }, [loadCards]);
 
   const handleFormError = useCallback(
     (err, setFieldErrors, fallbackMessage) => {

@@ -1,20 +1,28 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
 import {
   CATEGORY_KIND_OPTIONS,
   categoryKindLabel,
-  getCategories,
   createCategory,
   updateCategory,
   deleteCategory,
 } from "../services/categories";
+import { getCategoriesReference } from "../services/referenceData";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { Tag, Loader2, Plus, X, Trash2 } from "lucide-react";
 
 export default function Categories() {
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const {
+    data: categories,
+    setData: setCategories,
+    loading,
+  } = useAsyncData(getCategoriesReference, {
+    initialData: [],
+    fallbackMessage: "Erro ao carregar categorias. Tente novamente mais tarde.",
+    onError: setError,
+  });
 
   // Estados para o formulário de criação
   const [isCreating, setIsCreating] = useState(false);
@@ -51,24 +59,6 @@ export default function Categories() {
   const isKindTaken = (kindValue, ignoreId = null) =>
     Boolean(kindValue) &&
     categories.some((category) => category.kind === kindValue && category.id !== ignoreId);
-
-  useEffect(() => {
-    async function fetchCategories() {
-      try {
-        setLoading(true);
-        setError(null);
-        const data = await getCategories();
-        setCategories(data);
-      } catch (err) {
-        handleApiError(err, "Erro ao carregar categorias. Tente novamente mais tarde.");
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    fetchCategories();
-  }, [handleApiError]);
 
   const handleCreateCategory = async (e) => {
     e.preventDefault();

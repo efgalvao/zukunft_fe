@@ -1,6 +1,7 @@
 // src/contexts/AuthContext.jsx
 import { createContext, useContext, useState } from "react";
 import { login, signup, logout } from "../services/auth";
+import { clearReferenceData } from "../services/referenceData";
 
 const AuthContext = createContext(null);
 
@@ -39,6 +40,8 @@ export function AuthProvider({ children }) {
       // Garante a limpeza local mesmo se o token já tiver expirado no Rails
       localStorage.removeItem("token");
       localStorage.removeItem("user");
+      // Cache de contas/categorias/cartões é por usuário: nunca sobrevive ao logout.
+      clearReferenceData();
       setUser(null);
       setIsAuthenticated(false);
     }

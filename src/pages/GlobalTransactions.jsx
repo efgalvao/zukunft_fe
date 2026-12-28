@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   Receipt,
   Loader2,
@@ -10,8 +10,7 @@ import {
   RotateCcw,
   Landmark,
 } from "lucide-react";
-import { getAccounts } from "../services/accounts";
-import { getCategories } from "../services/categories";
+import { getAccountsReference, getCategoriesReference } from "../services/referenceData";
 import { getGlobalTransactions } from "../services/home";
 import {
   TRANSACTION_GROUP_OPTIONS,
@@ -19,19 +18,17 @@ import {
   transactionGroupLabel,
   transactionTypeLabel,
 } from "../services/transactions";
-import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency, formatDate } from "../utils/format";
 
 function toggleValue(list, value) {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
 }
 
+// Lista vazia estável: evita recriar o array a cada render (e reexecutar `useMemo`).
+const EMPTY_LIST = [];
+
 export default function GlobalTransactions() {
-  const [transactions, setTransactions] = useState([]);
-  const [accounts, setAccounts] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingOptions, setLoadingOptions] = useState(true);
   const [error, setError] = useState(null);
 
   // Seleção em edição (só vai para a API quando "Aplicar filtros" é acionado)
@@ -39,51 +36,40 @@ export default function GlobalTransactions() {
   const [selectedCategories, setSelectedCategories] = useState([]);
   const [appliedFilters, setAppliedFilters] = useState({ groups: [], categories: [] });
 
-  const handleApiError = useApiErrorHandler(setError);
+  // Opções de filtro: falha aqui não impede a listagem das transações
+  const fetchOptions = useCallback(async () => {
+    const [accountsData, categoriesData] = await Promise.all([
+      getAccountsReference().catch(() => []),
+      getCategoriesReference().catch(() => []),
+    ]);
 
-  useEffect(() => {
-    // Opções de filtro: falha aqui não impede a listagem das transações
-    async function loadOptions() {
-      try {
-        const [accountsData, categoriesData] = await Promise.all([
-          getAccounts().catch(() => []),
-          getCategories().catch(() => []),
-        ]);
-
-        setAccounts(accountsData);
-        setCategories(categoriesData);
-      } finally {
-        setLoadingOptions(false);
-      }
-    }
-
-    loadOptions();
+    return { accounts: accountsData, categories: categoriesData };
   }, []);
 
-  const loadTransactions = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
+  const { data: options, loading: loadingOptions } = useAsyncData(fetchOptions, {
+    initialData: null,
+  });
 
-      const data = await getGlobalTransactions(appliedFilters);
-      setTransactions(data);
-    } catch (err) {
-      setTransactions([]);
-      handleApiError(err, "Erro ao carregar as transações. Tente novamente mais tarde.");
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [appliedFilters, handleApiError]);
+  const accounts = options?.accounts ?? EMPTY_LIST;
+  const categories = options?.categories ?? EMPTY_LIST;
 
-  useEffect(() => {
-    // Mesmo padrão adotado nas demais telas: busca em função async no efeito
-    async function fetchData() {
-      await loadTransactions();
-    }
+  const fetchTransactions = useCallback(
+    () => getGlobalTransactions(appliedFilters),
+    [appliedFilters]
+  );
 
-    fetchData();
-  }, [loadTransactions]);
+  const {
+    data: transactionsData,
+    loading,
+  } = useAsyncData(fetchTransactions, {
+    deps: [appliedFilters],
+    initialData: [],
+    fallbackMessage: "Erro ao carregar as transações. Tente novamente mais tarde.",
+    onError: setError,
+  });
+
+  // Em erro a listagem fica vazia (mesmo comportamento de antes da migração).
+  const transactions = error ? EMPTY_LIST : transactionsData ?? EMPTY_LIST;
 
   const accountNames = useMemo(() => {
     const map = new Map();

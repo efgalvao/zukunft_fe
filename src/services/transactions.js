@@ -1,6 +1,7 @@
 // src/services/transactions.js
 import api from "./api";
 import { attributesOf, extractList, normalizeResource, resourceId } from "./normalizers";
+import { invalidateReferenceData } from "./referenceCache";
 
 function transactionsPath(accountId) {
   return `/api/v1/accounts/${accountId}/transactions`;
@@ -154,6 +155,8 @@ export async function createTransaction(accountId, payload) {
   }
 
   const response = await api.post(transactionsPath(accountId), { transaction: body });
+  // Despesas/receitas alteram o saldo da conta: invalida a referência de contas.
+  invalidateReferenceData("accounts");
   return extractTransaction(response.data);
 }
 
@@ -164,6 +167,7 @@ export async function updateTransaction(accountId, id, payload) {
   const response = await api.patch(`${transactionsPath(accountId)}/${id}`, {
     transaction: body,
   });
+  invalidateReferenceData("accounts");
   return extractTransaction(response.data);
 }
 
@@ -171,5 +175,6 @@ export async function anticipateTransaction(accountId, id, anticipateDate) {
   const response = await api.post(`${transactionsPath(accountId)}/${id}/anticipate`, {
     anticipate_transaction: { anticipate_date: anticipateDate },
   });
+  invalidateReferenceData("accounts");
   return extractTransaction(response.data);
 }

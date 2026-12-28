@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   CheckCircle2,
@@ -9,8 +9,13 @@ import {
   Loader2,
   X,
 } from "lucide-react";
-import { getAccounts, accountTypeLabel } from "../services/accounts";
-import { getCards, CARD_ACCOUNT_TYPE } from "../services/cards";
+import { accountTypeLabel } from "../services/accounts";
+import { CARD_ACCOUNT_TYPE } from "../services/cards";
+import {
+  getAccountsReference,
+  getCardsReference,
+  invalidateReferenceData,
+} from "../services/referenceData";
 import {
   FILE_ORIGIN_OPTIONS,
   originRequiresAccount,
@@ -19,6 +24,7 @@ import {
 } from "../services/files";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency } from "../utils/format";
 
 function sortByName(items) {
@@ -79,11 +85,10 @@ function describeSuccess({ message, processed_count: processedCount }) {
   }.`;
 }
 
-export default function FileUpload() {
-  const [accounts, setAccounts] = useState([]);
-  const [cards, setCards] = useState([]);
-  const [loadingOptions, setLoadingOptions] = useState(true);
+// Lista vazia estável: evita recriar o array a cada render (e reexecutar `useMemo`).
+const EMPTY_LIST = [];
 
+export default function FileUpload() {
   const [origin, setOrigin] = useState("");
   const [accountId, setAccountId] = useState("");
   const [file, setFile] = useState(null);
@@ -92,55 +97,43 @@ export default function FileUpload() {
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [optionsError, setOptionsError] = useState(null);
   const [success, setSuccess] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
 
   const handleApiError = useApiErrorHandler(setError);
 
-  const loadOptions = useCallback(
-    async (silent = false) => {
-      try {
-        if (!silent) {
-          setLoadingOptions(true);
-          setError(null);
-        }
+  /**
+   * Contas e cartões usados nos seletores de destino. Contas do tipo cartão têm
+   * tela própria (Cartões): nos extratos o alvo é sempre uma conta bancária
+   * (`Account::Savings`/`Account::Broker`).
+   */
+  const fetchOptions = useCallback(async () => {
+    const [accountsData, cardsData] = await Promise.all([
+      getAccountsReference(),
+      getCardsReference(),
+    ]);
 
-        const [accountsData, cardsData] = await Promise.all([
-          getAccounts(),
-          getCards(),
-        ]);
+    return {
+      accounts: sortByName(
+        accountsData.filter((account) => account.account_type !== CARD_ACCOUNT_TYPE)
+      ),
+      cards: sortByName(cardsData),
+    };
+  }, []);
 
-        // Contas do tipo cartão têm tela própria (Cartões): nos extratos o alvo
-        // é sempre uma conta bancária (`Account::Savings`/`Account::Broker`).
-        setAccounts(
-          sortByName(
-            accountsData.filter(
-              (account) => account.account_type !== CARD_ACCOUNT_TYPE
-            )
-          )
-        );
-        setCards(sortByName(cardsData));
-      } catch (err) {
-        handleApiError(
-          err,
-          "Erro ao carregar contas e cartões. Tente novamente mais tarde."
-        );
-        console.error(err);
-      } finally {
-        if (!silent) setLoadingOptions(false);
-      }
-    },
-    [handleApiError]
-  );
+  const {
+    data: options,
+    loading: loadingOptions,
+    reload: loadOptions,
+  } = useAsyncData(fetchOptions, {
+    initialData: null,
+    fallbackMessage: "Erro ao carregar contas e cartões. Tente novamente mais tarde.",
+    onError: setOptionsError,
+  });
 
-  useEffect(() => {
-    // Mesmo padrão adotado nas outras telas: busca inicial em função async no efeito.
-    async function fetchOptions() {
-      await loadOptions();
-    }
-
-    fetchOptions();
-  }, [loadOptions]);
+  const accounts = options?.accounts ?? EMPTY_LIST;
+  const cards = options?.cards ?? EMPTY_LIST;
 
   const target = origin ? originTarget(origin) : null;
   const requiresAccount = Boolean(origin) && originRequiresAccount(origin);
@@ -236,8 +229,9 @@ export default function FileUpload() {
       setFile(null);
       setFileInputKey((key) => key + 1);
 
-      // Saldos e faturas mudaram: recarrega as opções sem piscar a tela.
-      await loadOptions(true);
+      // Saldos e faturas mudaram: `uploadFile` já invalidou o cache de referência,
+      // então basta recarregar as opções sem piscar a tela.
+      await loadOptions({ silent: true });
     } catch (err) {
       const parsed = parseApiError(
         err,
@@ -247,9 +241,11 @@ export default function FileUpload() {
       if (parsed.unauthorized) {
         handleApiError(err, "Erro ao enviar o arquivo. Tente novamente.");
       } else if (parsed.status === 404) {
-        // Conta/cartão removido desde o carregamento: recarrega as opções.
+        // Conta/cartão removido desde o carregamento: descarta o cache e recarrega
+        // as opções.
         setError(`${parsed.message} A lista de contas e cartões foi atualizada.`);
-        await loadOptions(true);
+        invalidateReferenceData(["accounts", "cards"]);
+        await loadOptions({ silent: true });
       } else {
         const mappedErrors = mapUploadFieldErrors(parsed);
         setFieldErrors(mappedErrors);
@@ -292,7 +288,9 @@ export default function FileUpload() {
         </p>
       </header>
 
-      {error && <div className="error-message">{error}</div>}
+      {(error || optionsError) && (
+        <div className="error-message">{error || optionsError}</div>
+      )}
 
       {success && (
         <div className="success-message">

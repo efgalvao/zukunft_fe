@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   CreditCard,
@@ -9,19 +9,18 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { getCard, payInvoice, invoiceTotal } from "../services/cards";
-import { getAccounts } from "../services/accounts";
+import { getAccountsReference } from "../services/referenceData";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency, formatDate, today } from "../utils/format";
 
 export default function CardDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
 
-  const [card, setCard] = useState(null);
-  const [accounts, setAccounts] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [accountsError, setAccountsError] = useState(null);
   const [success, setSuccess] = useState(null);
 
   // Formulário de pagamento da fatura
@@ -31,70 +30,70 @@ export default function CardDetails() {
 
   const handleApiError = useApiErrorHandler(setError);
 
-  const loadCard = useCallback(
-    async (silent = false) => {
-      try {
-        if (!silent) setLoading(true);
-        setError(null);
-        const data = await getCard(id);
-        setCard(data);
-
-        // Sugere o valor da fatura atual apenas quando o campo ainda está vazio.
-        const total = invoiceTotal(data?.expenses_by_category);
-        if (total > 0) {
-          setInvoice((prev) =>
-            prev.amount === "" ? { ...prev, amount: total.toFixed(2) } : prev
-          );
-        }
-      } catch (err) {
-        const parsed = parseApiError(
-          err,
-          "Erro ao carregar detalhes do cartão. Tente novamente mais tarde."
-        );
-
-        if (parsed.status === 404) {
-          setCard(null);
-          setError("Cartão não encontrado. Ele pode ter sido removido ou pertence a outro usuário.");
-        } else {
-          handleApiError(err, "Erro ao carregar detalhes do cartão. Tente novamente mais tarde.");
-        }
-
-        console.error(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [id, handleApiError]
-  );
-
-  const loadAccounts = useCallback(async () => {
+  const fetchCard = useCallback(async () => {
     try {
-      const data = await getAccounts();
-      // Cartões também são contas (`Account::Card`): não faz sentido pagar uma fatura com outro cartão.
-      const senders = data.filter(
-        (account) => (account.account_type ?? account.type) !== "Account::Card"
-      );
+      const data = await getCard(id);
 
-      setAccounts(senders);
-      setInvoice((prev) =>
-        prev.senderId || senders.length === 0
-          ? prev
-          : { ...prev, senderId: String(senders[0].id) }
-      );
+      // Sugere o valor da fatura atual apenas quando o campo ainda está vazio.
+      const total = invoiceTotal(data?.expenses_by_category);
+      if (total > 0) {
+        setInvoice((prev) => (prev.amount === "" ? { ...prev, amount: total.toFixed(2) } : prev));
+      }
+
+      return data;
     } catch (err) {
-      handleApiError(err, "Erro ao carregar as contas disponíveis para pagamento.");
-      console.error(err);
-    }
-  }, [handleApiError]);
+      // 404 = cartão inexistente (ou de outro usuário): vira estado vazio com
+      // mensagem própria (`notFoundMessage`), e não erro genérico de carga.
+      if (parseApiError(err, "Erro ao carregar detalhes do cartão.").status === 404) {
+        return null;
+      }
 
-  useEffect(() => {
-    // Mesmo padrão adotado em AccountTransactions.jsx: buscas iniciais em função async no efeito
-    async function fetchData() {
-      await Promise.all([loadCard(), loadAccounts()]);
+      throw err;
     }
+  }, [id]);
 
-    fetchData();
-  }, [loadCard, loadAccounts]);
+  const {
+    data: card,
+    loading,
+    reload: loadCard,
+  } = useAsyncData(fetchCard, {
+    deps: [id],
+    initialData: null,
+    fallbackMessage: "Erro ao carregar detalhes do cartão. Tente novamente mais tarde.",
+    onError: setError,
+  });
+
+  const fetchAccounts = useCallback(async () => {
+    const data = await getAccountsReference();
+    // Cartões também são contas (`Account::Card`): não faz sentido pagar uma fatura com outro cartão.
+    const senders = data.filter(
+      (account) => (account.account_type ?? account.type) !== "Account::Card"
+    );
+
+    setInvoice((prev) =>
+      prev.senderId || senders.length === 0
+        ? prev
+        : { ...prev, senderId: String(senders[0].id) }
+    );
+
+    return senders;
+  }, []);
+
+  const { data: accounts } = useAsyncData(fetchAccounts, {
+    initialData: [],
+    fallbackMessage: "Erro ao carregar as contas disponíveis para pagamento.",
+    onError: setAccountsError,
+  });
+
+  // `GET /cards/:id` responde 404 quando o cartão não existe (ou é de outro
+  // usuário): o `useAsyncData` limpa o erro ao concluir com sucesso, então a
+  // mensagem é derivada do estado final (sem cartão, sem erro e sem loading).
+  const notFoundMessage =
+    !loading && !card && !error && !accountsError
+      ? "Cartão não encontrado. Ele pode ter sido removido ou pertence a outro usuário."
+      : null;
+
+  const displayError = error || accountsError || notFoundMessage;
 
   const total = invoiceTotal(card?.expenses_by_category);
 
@@ -124,7 +123,7 @@ export default function CardDetails() {
         )}.`
       );
       setInvoice((prev) => ({ ...prev, amount: "" }));
-      await loadCard(true);
+      await loadCard({ silent: true });
     } catch (err) {
       const parsed = parseApiError(err, "Erro ao pagar a fatura. Tente novamente.");
 
@@ -191,7 +190,7 @@ export default function CardDetails() {
         </div>
       </header>
 
-      {error && <div className="error-message">{error}</div>}
+      {displayError && <div className="error-message">{displayError}</div>}
 
       {success && (
         <div className="success-message">

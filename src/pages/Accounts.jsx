@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Landmark,
@@ -12,7 +12,6 @@ import {
   Pencil,
 } from "lucide-react";
 import {
-  getAccounts,
   createAccount,
   updateAccount,
   deleteAccount,
@@ -20,9 +19,11 @@ import {
   ACCOUNT_TYPE_OPTIONS,
   accountTypeLabel,
 } from "../services/accounts";
+import { getAccountsReference } from "../services/referenceData";
 import { getInvestments } from "../services/investments";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency, formatReference } from "../utils/format";
 
 const DEFAULT_TYPE = ACCOUNT_TYPE_OPTIONS[0].value;
@@ -30,10 +31,19 @@ const DEFAULT_TYPE = ACCOUNT_TYPE_OPTIONS[0].value;
 export default function Accounts() {
   const navigate = useNavigate();
 
-  const [accounts, setAccounts] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+
+  const {
+    data: accounts,
+    setData: setAccounts,
+    loading,
+    reload: loadAccounts,
+  } = useAsyncData(getAccountsReference, {
+    initialData: [],
+    fallbackMessage: "Erro ao carregar contas. Tente novamente mais tarde.",
+    onError: setError,
+  });
 
   const handleApiError = useApiErrorHandler(setError);
 
@@ -56,75 +66,42 @@ export default function Accounts() {
   const [consolidatingId, setConsolidatingId] = useState(null);
   const [reports, setReports] = useState({});
 
-  // Saldo em investimentos por conta (`{ [accountId]: "150.00" }`)
-  const [investmentsByAccount, setInvestmentsByAccount] = useState({});
-  const [investmentsLoading, setInvestmentsLoading] = useState(true);
   const [investmentsError, setInvestmentsError] = useState(null);
-
-  const handleInvestmentsError = useApiErrorHandler(setInvestmentsError);
-
-  const loadAccounts = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await getAccounts();
-      setAccounts(data);
-    } catch (err) {
-      handleApiError(err, "Erro ao carregar contas. Tente novamente mais tarde.");
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [handleApiError]);
 
   /**
    * Investimentos da listagem. A API (`GET /api/v1/investments`) não aceita
    * filtro por conta e devolve apenas investimentos ativos (`released: false`),
    * então agrupamos no cliente pelo `account_id` somando o `balance` (valor
    * atual total do investimento), mesmo critério usado em AccountDetails.jsx.
+   * Resultado: saldo por conta (`{ [accountId]: "150.00" }`).
    */
-  const loadInvestments = useCallback(
-    async ({ silent = false } = {}) => {
-      try {
-        if (!silent) setInvestmentsLoading(true);
-        setInvestmentsError(null);
+  const fetchInvestments = useCallback(async () => {
+    const data = await getInvestments();
+    const totals = {};
 
-        const data = await getInvestments();
-        const totals = {};
+    data.forEach((investment) => {
+      if (investment.released) return;
 
-        data.forEach((investment) => {
-          if (investment.released) return;
+      const key = String(investment.account_id);
+      totals[key] = (totals[key] ?? 0) + (Number(investment.balance) || 0);
+    });
 
-          const key = String(investment.account_id);
-          totals[key] = (totals[key] ?? 0) + (Number(investment.balance) || 0);
-        });
+    // Mantemos string com 2 casas, igual aos valores monetários do contrato.
+    return Object.fromEntries(
+      Object.entries(totals).map(([key, total]) => [key, total.toFixed(2)])
+    );
+  }, []);
 
-        // Mantemos string com 2 casas, igual aos valores monetários do contrato.
-        setInvestmentsByAccount(
-          Object.fromEntries(
-            Object.entries(totals).map(([key, total]) => [key, total.toFixed(2)])
-          )
-        );
-      } catch (err) {
-        handleInvestmentsError(
-          err,
-          "Erro ao carregar o saldo em investimentos. Tente novamente mais tarde."
-        );
-        console.error(err);
-      } finally {
-        setInvestmentsLoading(false);
-      }
-    },
-    [handleInvestmentsError]
-  );
-
-  useEffect(() => {
-    async function fetchData() {
-      await Promise.all([loadAccounts(), loadInvestments()]);
-    }
-
-    fetchData();
-  }, [loadAccounts, loadInvestments]);
+  const {
+    data: investmentsByAccount,
+    setData: setInvestmentsByAccount,
+    loading: investmentsLoading,
+    reload: loadInvestments,
+  } = useAsyncData(fetchInvestments, {
+    initialData: {},
+    fallbackMessage: "Erro ao carregar o saldo em investimentos. Tente novamente mais tarde.",
+    onError: setInvestmentsError,
+  });
 
   const handleFormError = useCallback(
     (err, setFieldErrors, fallbackMessage) => {

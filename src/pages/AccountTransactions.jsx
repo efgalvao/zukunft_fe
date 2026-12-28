@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Receipt,
@@ -28,9 +28,10 @@ import {
   transactionGroupLabel,
   transactionDirection,
 } from "../services/transactions";
-import { getCategories } from "../services/categories";
+import { getCategoriesReference } from "../services/referenceData";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency, formatDate, today } from "../utils/format";
 
 function emptyForm() {
@@ -51,12 +52,8 @@ export default function AccountTransactions() {
   const { id } = useParams();
   const navigate = useNavigate();
 
-  const [account, setAccount] = useState(null);
-  const [transactions, setTransactions] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingTransactions, setLoadingTransactions] = useState(true);
   const [error, setError] = useState(null);
+  const [accountError, setAccountError] = useState(null);
   const [success, setSuccess] = useState(null);
   const [onlyFuture, setOnlyFuture] = useState(false);
 
@@ -74,58 +71,48 @@ export default function AccountTransactions() {
   const [anticipateDate, setAnticipateDate] = useState("");
   const [anticipateSubmitting, setAnticipateSubmitting] = useState(false);
 
-  const loadAccount = useCallback(
-    async (silent = false) => {
-      try {
-        if (!silent) setLoading(true);
-        setError(null);
+  /**
+   * Conta + categorias (usadas no formulário). Falha nas categorias não impede
+   * a tela: o formulário apenas fica sem opções de categoria.
+   */
+  const fetchAccountData = useCallback(async () => {
+    const [accountData, categoriesData] = await Promise.all([
+      getAccount(id),
+      getCategoriesReference().catch(() => []),
+    ]);
 
-        const [accountData, categoriesData] = await Promise.all([
-          getAccount(id),
-          getCategories().catch(() => []),
-        ]);
+    return { account: accountData, categories: categoriesData };
+  }, [id]);
 
-        setAccount(accountData);
-        setCategories(categoriesData);
-      } catch (err) {
-        handleApiError(err, "Erro ao carregar dados da conta. Tente novamente mais tarde.");
-        console.error(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [id, handleApiError]
+  const {
+    data: accountData,
+    loading,
+    reload: loadAccount,
+  } = useAsyncData(fetchAccountData, {
+    deps: [id],
+    initialData: null,
+    fallbackMessage: "Erro ao carregar dados da conta. Tente novamente mais tarde.",
+    onError: setAccountError,
+  });
+
+  const account = accountData?.account ?? null;
+  const categories = accountData?.categories ?? [];
+
+  const fetchTransactions = useCallback(
+    () => getTransactions(id, { future: onlyFuture }),
+    [id, onlyFuture]
   );
 
-  const loadTransactions = useCallback(async () => {
-    try {
-      setLoadingTransactions(true);
-      const data = await getTransactions(id, { future: onlyFuture });
-      setTransactions(data);
-    } catch (err) {
-      handleApiError(err, "Erro ao carregar transações. Tente novamente mais tarde.");
-      console.error(err);
-    } finally {
-      setLoadingTransactions(false);
-    }
-  }, [id, onlyFuture, handleApiError]);
-
-  useEffect(() => {
-    // Mesmo padrão adotado em Categories.jsx: buscas iniciais em funções async no efeito
-    async function fetchAccount() {
-      await loadAccount();
-    }
-
-    fetchAccount();
-  }, [loadAccount]);
-
-  useEffect(() => {
-    async function fetchTransactions() {
-      await loadTransactions();
-    }
-
-    fetchTransactions();
-  }, [loadTransactions]);
+  const {
+    data: transactions,
+    loading: loadingTransactions,
+    reload: loadTransactions,
+  } = useAsyncData(fetchTransactions, {
+    deps: [id, onlyFuture],
+    initialData: [],
+    fallbackMessage: "Erro ao carregar transações. Tente novamente mais tarde.",
+    onError: setError,
+  });
 
   const categoryName = (categoryId) => {
     if (!categoryId) return null;
@@ -235,7 +222,7 @@ export default function AccountTransactions() {
 
       closeForm();
       await loadTransactions();
-      loadAccount(true);
+      await loadAccount({ silent: true });
     } catch (err) {
       const parsed = parseApiError(err, fallbackMessage);
 
@@ -280,7 +267,7 @@ export default function AccountTransactions() {
       );
       cancelAnticipate();
       await loadTransactions();
-      loadAccount(true);
+      await loadAccount({ silent: true });
     } catch (err) {
       handleApiError(err, "Erro ao antecipar transação. Tente novamente.");
       console.error(err);
@@ -323,7 +310,9 @@ export default function AccountTransactions() {
         </div>
       </header>
 
-      {error && <div className="error-message">{error}</div>}
+      {(error || accountError) && (
+        <div className="error-message">{error || accountError}</div>
+      )}
 
       {success && (
         <div className="success-message">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import {
   ArrowLeftRight,
   Calendar,
@@ -8,9 +8,9 @@ import {
   X,
 } from "lucide-react";
 import { getTransferences } from "../services/transferences";
-import { getAccounts } from "../services/accounts";
+import { getAccountsReference } from "../services/referenceData";
 import TransferForm from "../components/TransferForm";
-import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency, formatDate } from "../utils/format";
 
 function sortAccountsByName(accounts) {
@@ -20,54 +20,43 @@ function sortAccountsByName(accounts) {
 }
 
 export default function Transferences() {
-  const [transferences, setTransferences] = useState([]);
-  const [accounts, setAccounts] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [accountsError, setAccountsError] = useState(null);
   const [success, setSuccess] = useState(null);
 
   // Formulário de nova transferência
   const [isCreating, setIsCreating] = useState(false);
 
-  const handleApiError = useApiErrorHandler(setError);
+  const {
+    data: transferences,
+    loading,
+    reload: loadTransferences,
+  } = useAsyncData(getTransferences, {
+    initialData: [],
+    fallbackMessage: "Erro ao carregar transferências. Tente novamente mais tarde.",
+    onError: setError,
+  });
 
-  const loadTransferences = useCallback(
-    async (silent = false) => {
-      try {
-        if (!silent) setLoading(true);
-        setError(null);
-        const data = await getTransferences();
-        setTransferences(data);
-      } catch (err) {
-        handleApiError(err, "Erro ao carregar transferências. Tente novamente mais tarde.");
-        console.error(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [handleApiError]
+  // O contrato (e o legado) permitem qualquer conta do usuário como origem/destino:
+  // o backend valida apenas a posse das contas e que elas sejam diferentes.
+  const fetchAccounts = useCallback(
+    async (options) => sortAccountsByName(await getAccountsReference(options)),
+    []
   );
 
-  const loadAccounts = useCallback(async () => {
-    try {
-      const data = await getAccounts();
-      // O contrato (e o legado) permitem qualquer conta do usuário como origem/destino:
-      // o backend valida apenas a posse das contas e que elas sejam diferentes.
-      setAccounts(sortAccountsByName(data));
-    } catch (err) {
-      handleApiError(err, "Erro ao carregar as contas disponíveis para transferência.");
-      console.error(err);
-    }
-  }, [handleApiError]);
+  const { data: accounts, reload: loadAccounts } = useAsyncData(fetchAccounts, {
+    initialData: [],
+    fallbackMessage: "Erro ao carregar as contas disponíveis para transferência.",
+    onError: setAccountsError,
+  });
 
-  useEffect(() => {
-    // Mesmo padrão adotado em CardDetails.jsx: buscas iniciais em função async no efeito
-    async function fetchData() {
-      await Promise.all([loadTransferences(), loadAccounts()]);
-    }
+  // Depois de um 404 de conta removida o cache de referência pode estar
+  // desatualizado: `force` refaz a consulta e regrava o cache, sem piscar o loading.
+  const refreshAccounts = useCallback(async () => {
+    await loadAccounts({ silent: true, force: true });
+  }, [loadAccounts]);
 
-    fetchData();
-  }, [loadTransferences, loadAccounts]);
+  const displayError = error || accountsError;
 
   const closeCreateForm = () => setIsCreating(false);
 
@@ -83,7 +72,7 @@ export default function Transferences() {
     setIsCreating(false);
 
     // Recarrega a lista e os saldos das contas (origem/destino mudaram).
-    await Promise.all([loadTransferences(true), loadAccounts()]);
+    await Promise.all([loadTransferences({ silent: true }), loadAccounts()]);
   };
 
   if (loading && transferences.length === 0) {
@@ -113,7 +102,7 @@ export default function Transferences() {
         </div>
       </header>
 
-      {error && <div className="error-message">{error}</div>}
+      {displayError && <div className="error-message">{displayError}</div>}
 
       {success && (
         <div className="success-message">
@@ -127,11 +116,11 @@ export default function Transferences() {
           accounts={accounts}
           onCancel={closeCreateForm}
           onSuccess={handleTransferSuccess}
-          onStaleAccounts={loadAccounts}
+          onStaleAccounts={refreshAccounts}
         />
       )}
 
-      {!loading && transferences.length === 0 && !error && !isCreating && (
+      {!loading && transferences.length === 0 && !displayError && !isCreating && (
         <div className="empty-state">
           <ArrowLeftRight size={64} opacity={0.2} />
           <p>Você ainda não realizou transferências.</p>

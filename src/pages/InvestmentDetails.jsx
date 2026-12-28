@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import {
   TrendingUp,
@@ -32,9 +32,10 @@ import {
   assetClassLabel,
   negotiationKindLabel,
 } from "../services/investments";
-import { getAccounts } from "../services/accounts";
+import { getAccountsReference } from "../services/referenceData";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency, formatDate, formatShares, today } from "../utils/format";
 
 const TABS = [
@@ -188,10 +189,8 @@ export default function InvestmentDetails() {
   const backTarget = fromAccountId ? `/accounts/${fromAccountId}` : "/investments";
   const backLabel = fromAccountId ? "Voltar para a conta" : "Voltar para investimentos";
 
-  const [investment, setInvestment] = useState(null);
-  const [accounts, setAccounts] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [accountsError, setAccountsError] = useState(null);
   const [success, setSuccess] = useState(null);
 
   const handleApiError = useApiErrorHandler(setError);
@@ -212,56 +211,46 @@ export default function InvestmentDetails() {
   const [editErrors, setEditErrors] = useState({});
   const [editSubmitting, setEditSubmitting] = useState(false);
 
-  const loadInvestment = useCallback(
-    async (silent = false) => {
-      try {
-        if (!silent) setLoading(true);
-        setError(null);
-        const data = await getInvestment(id);
-        setInvestment(data);
-      } catch (err) {
-        const parsed = parseApiError(
-          err,
-          "Erro ao carregar detalhes do investimento. Tente novamente mais tarde."
-        );
+  const NOT_FOUND_MESSAGE =
+    "Investimento não encontrado. Ele pode ter sido removido ou pertence a outro usuário.";
 
-        if (parsed.status === 404) {
-          setInvestment(null);
-          setError(
-            "Investimento não encontrado. Ele pode ter sido removido ou pertence a outro usuário."
-          );
-        } else {
-          handleApiError(
-            err,
-            "Erro ao carregar detalhes do investimento. Tente novamente mais tarde."
-          );
-        }
-
-        console.error(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [id, handleApiError]
-  );
-
-  const loadAccounts = useCallback(async () => {
+  /**
+   * `404` vira `null` (não é erro de carregamento): a tela mostra o estado
+   * "não encontrado" com essa mensagem, como antes da migração.
+   */
+  const fetchInvestment = useCallback(async () => {
     try {
-      const data = await getAccounts();
-      setAccounts(data);
+      return await getInvestment(id);
     } catch (err) {
-      handleApiError(err, "Erro ao carregar as contas disponíveis para o investimento.");
-      console.error(err);
-    }
-  }, [handleApiError]);
+      const parsed = parseApiError(
+        err,
+        "Erro ao carregar detalhes do investimento. Tente novamente mais tarde."
+      );
 
-  useEffect(() => {
-    async function fetchData() {
-      await Promise.all([loadInvestment(), loadAccounts()]);
-    }
+      if (parsed.status === 404) return null;
 
-    fetchData();
-  }, [loadInvestment, loadAccounts]);
+      throw err;
+    }
+  }, [id]);
+
+  const {
+    data: investment,
+    loading,
+    reload: loadInvestment,
+  } = useAsyncData(fetchInvestment, {
+    deps: [id],
+    initialData: null,
+    fallbackMessage: "Erro ao carregar detalhes do investimento. Tente novamente mais tarde.",
+    onError: setError,
+  });
+
+  const fetchAccounts = useCallback(() => getAccountsReference(), []);
+
+  const { data: accounts } = useAsyncData(fetchAccounts, {
+    initialData: [],
+    fallbackMessage: "Erro ao carregar as contas disponíveis para o investimento.",
+    onError: setAccountsError,
+  });
 
   const handleActionError = useCallback(
     (err, fallbackMessage) => {
@@ -288,7 +277,7 @@ export default function InvestmentDetails() {
 
     try {
       await updateQuote(id);
-      await loadInvestment(true);
+      await loadInvestment({ silent: true });
       setSuccess("Cotação atualizada com sucesso.");
     } catch (err) {
       handleActionError(err, "Erro ao atualizar a cotação do investimento. Tente novamente.");
@@ -311,7 +300,7 @@ export default function InvestmentDetails() {
 
     try {
       await liquidateInvestment(id);
-      await loadInvestment(true);
+      await loadInvestment({ silent: true });
       setSuccess("Investimento liquidado com sucesso.");
     } catch (err) {
       handleActionError(err, "Erro ao liquidar o investimento. Tente novamente.");
@@ -355,7 +344,7 @@ export default function InvestmentDetails() {
 
     try {
       await updateInvestment(id, editForm);
-      await loadInvestment(true);
+      await loadInvestment({ silent: true });
       setSuccess("Investimento atualizado com sucesso.");
       closeEditForm();
     } catch (err) {
@@ -404,7 +393,7 @@ export default function InvestmentDetails() {
       }
 
       // As ações alteram saldo/cotas do investimento: recarrega o detalhe inteiro.
-      await loadInvestment(true);
+      await loadInvestment({ silent: true });
       setSubForms((prev) => ({ ...prev, [tab]: emptySubForm(tab) }));
       setSuccess(SUCCESS_MESSAGES[tab]);
     } catch (err) {
@@ -482,7 +471,7 @@ export default function InvestmentDetails() {
           <ArrowLeft size={18} />
           <span>{backLabel}</span>
         </button>
-        <div className="error-message">{error || "Investimento não encontrado."}</div>
+        <div className="error-message">{error || NOT_FOUND_MESSAGE}</div>
       </div>
     );
   }
@@ -564,7 +553,9 @@ export default function InvestmentDetails() {
         </div>
       </header>
 
-      {error && <div className="error-message">{error}</div>}
+      {(error || accountsError) && (
+        <div className="error-message">{error || accountsError}</div>
+      )}
 
       {success && (
         <div className="success-message">

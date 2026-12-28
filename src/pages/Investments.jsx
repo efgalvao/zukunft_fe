@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { TrendingUp, Loader2, Plus, X, Target, CheckCircle2, Eye } from "lucide-react";
 import {
@@ -8,8 +8,8 @@ import {
   investmentTypeLabel,
   assetClassLabel,
 } from "../services/investments";
-import { getAccounts } from "../services/accounts";
-import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { getAccountsReference } from "../services/referenceData";
+import { useAsyncData } from "../hooks/useAsyncData";
 import InvestmentForm from "../components/InvestmentForm";
 import { formatCurrency, formatShares } from "../utils/format";
 
@@ -22,52 +22,36 @@ function sortAccountsByName(accounts) {
 export default function Investments() {
   const navigate = useNavigate();
 
-  const [investments, setInvestments] = useState([]);
-  const [accounts, setAccounts] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [accountsError, setAccountsError] = useState(null);
   const [success, setSuccess] = useState(null);
 
-  const handleApiError = useApiErrorHandler(setError);
+  const {
+    data: investments,
+    setData: setInvestments,
+    loading,
+    reload: loadInvestments,
+  } = useAsyncData(getInvestments, {
+    initialData: [],
+    fallbackMessage: "Erro ao carregar investimentos. Tente novamente mais tarde.",
+    onError: setError,
+  });
 
   // Formulário de criação
   const [isCreating, setIsCreating] = useState(false);
 
-  const loadInvestments = useCallback(
-    async (silent = false) => {
-      try {
-        if (!silent) setLoading(true);
-        setError(null);
-        const data = await getInvestments();
-        setInvestments(data);
-      } catch (err) {
-        handleApiError(err, "Erro ao carregar investimentos. Tente novamente mais tarde.");
-        console.error(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [handleApiError]
+  const fetchAccounts = useCallback(
+    async () => sortAccountsByName(await getAccountsReference()),
+    []
   );
 
-  const loadAccounts = useCallback(async () => {
-    try {
-      const data = await getAccounts();
-      setAccounts(sortAccountsByName(data));
-    } catch (err) {
-      handleApiError(err, "Erro ao carregar as contas disponíveis para o investimento.");
-      console.error(err);
-    }
-  }, [handleApiError]);
+  const { data: accounts } = useAsyncData(fetchAccounts, {
+    initialData: [],
+    fallbackMessage: "Erro ao carregar as contas disponíveis para o investimento.",
+    onError: setAccountsError,
+  });
 
-  useEffect(() => {
-    // Mesmo padrão adotado em Transferences.jsx: buscas iniciais em função async no efeito
-    async function fetchData() {
-      await Promise.all([loadInvestments(), loadAccounts()]);
-    }
-
-    fetchData();
-  }, [loadInvestments, loadAccounts]);
+  const displayError = error || accountsError;
 
   const handleCreateSuccess = async (created) => {
     setError(null);
@@ -75,7 +59,7 @@ export default function Investments() {
     if (created) {
       setInvestments((prev) => [...prev, created]);
     } else {
-      await loadInvestments(true);
+      await loadInvestments({ silent: true });
     }
 
     setSuccess(`Investimento "${created?.name || "novo"}" criado com sucesso.`);
@@ -119,7 +103,7 @@ export default function Investments() {
         </div>
       </header>
 
-      {error && <div className="error-message">{error}</div>}
+      {displayError && <div className="error-message">{displayError}</div>}
 
       {success && (
         <div className="success-message">
@@ -136,7 +120,7 @@ export default function Investments() {
         />
       )}
 
-      {!loading && investments.length === 0 && !error && !isCreating && (
+      {!loading && investments.length === 0 && !displayError && !isCreating && (
         <div className="empty-state">
           <TrendingUp size={64} opacity={0.2} />
           <p>Você ainda não possui investimentos cadastrados.</p>

@@ -1,5 +1,6 @@
 // src/services/files.js
 import api from "./api";
+import { invalidateReferenceData } from "./referenceCache";
 
 const UPLOAD_PATH = "/api/v1/upload";
 
@@ -82,6 +83,9 @@ export async function uploadFile({ file, origin, accountId }) {
   const response = await api.post(UPLOAD_PATH, formData, {
     headers: { "Content-Type": "multipart/form-data" },
   });
+
+  // O upload gera transações/faturas: saldos de contas e cartões mudam.
+  invalidateReferenceData(["accounts", "cards"]);
 
   return normalizeUploadResult(response.data);
 }

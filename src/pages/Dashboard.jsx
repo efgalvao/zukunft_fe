@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Wallet,
@@ -23,7 +23,7 @@ import {
 import { useAuth } from "../contexts/AuthContext";
 import { getHome, getSummary, downloadMonthReport } from "../services/home";
 import { parseApiError } from "../utils/apiErrors";
-import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { useAsyncData } from "../hooks/useAsyncData";
 import DonutChart from "../components/DonutChart";
 import LineChart from "../components/LineChart";
 import {
@@ -150,49 +150,36 @@ export default function Dashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const [home, setHome] = useState(null);
-  const [summary, setSummary] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(null);
   const [downloadSuccess, setDownloadSuccess] = useState(null);
 
-  const handleApiError = useApiErrorHandler(setError);
+  // `getHome` alimenta apenas a saudação/período: se falhar, o dashboard
+  // continua útil com os dados do resumo.
+  const fetchDashboard = useCallback(async () => {
+    setError(null);
 
-  const loadData = useCallback(
-    async (silent = false) => {
-      try {
-        if (!silent) setLoading(true);
-        setError(null);
+    const [homeData, summaryData] = await Promise.all([
+      getHome().catch(() => null),
+      getSummary(),
+    ]);
 
-        // `getHome` alimenta apenas a saudação/período: se falhar, o dashboard
-        // continua útil com os dados do resumo.
-        const [homeData, summaryData] = await Promise.all([
-          getHome().catch(() => null),
-          getSummary(),
-        ]);
+    return { home: homeData, summary: summaryData };
+  }, []);
 
-        setHome(homeData);
-        setSummary(summaryData);
-      } catch (err) {
-        handleApiError(err, "Erro ao carregar o resumo financeiro. Tente novamente mais tarde.");
-        console.error(err);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [handleApiError]
-  );
+  const {
+    data: dashboard,
+    loading,
+    reload: loadData,
+  } = useAsyncData(fetchDashboard, {
+    initialData: null,
+    fallbackMessage: "Erro ao carregar o resumo financeiro. Tente novamente mais tarde.",
+    onError: setError,
+  });
 
-  useEffect(() => {
-    // Mesmo padrão adotado nas demais telas: busca inicial em função async no efeito
-    async function fetchData() {
-      await loadData();
-    }
-
-    fetchData();
-  }, [loadData]);
+  const home = dashboard?.home ?? null;
+  const summary = dashboard?.summary ?? null;
 
   const handleDownload = async () => {
     try {

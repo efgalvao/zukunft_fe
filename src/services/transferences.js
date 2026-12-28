@@ -1,6 +1,7 @@
 // src/services/transferences.js
 import api from "./api";
 import { attributesOf, extractList, normalizeResource, resourceId } from "./normalizers";
+import { invalidateReferenceData } from "./referenceCache";
 
 const TRANSFERENCES_PATH = "/api/v1/transferences";
 
@@ -78,5 +79,7 @@ export async function createTransference({ senderId, receiverId, amount, date })
   }
 
   const response = await api.post(TRANSFERENCES_PATH, { transference });
+  // Transferência mexe no saldo das duas contas envolvidas.
+  invalidateReferenceData("accounts");
   return extractTransference(response.data);
 }
