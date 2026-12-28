@@ -120,9 +120,18 @@ export default function AccountDetails() {
 
   const isBrokerAccount = (account?.account_type || account?.type) === "Account::Broker";
 
-  const fetchAccounts = useCallback((options) => getAccountsReference(options), []);
+  /**
+   * Contas para o formulário de transferência. Carregadas sob demanda (ao abrir
+   * o formulário) para que o mount da tela fique em 2 requests: detalhe da
+   * conta + histórico.
+   */
+  const fetchAccounts = useCallback(
+    (options) => (isTransferring ? getAccountsReference(options) : Promise.resolve([])),
+    [isTransferring]
+  );
 
   const { data: accounts, reload: loadAccounts } = useAsyncData(fetchAccounts, {
+    deps: [isTransferring],
     initialData: [],
     fallbackMessage: "Erro ao carregar as contas disponíveis para transferência.",
     onError: setAccountsError,
@@ -135,71 +144,123 @@ export default function AccountDetails() {
   }, [loadAccounts]);
 
   /**
-   * Relatório do mês corrente + histórico da conta (últimos 12 meses).
+   * O detalhe da conta já traz `current_report` e `investments` (§ 2.3 do
+   * `api-backend-changes.md`). A **ausência da chave** indica backend antigo:
+   * só nesse caso caímos nos endpoints próprios (`current_account_report` e
+   * `GET /api/v1/investments`). `current_report: null` é um valor válido
+   * ("sem relatório no mês") e não dispara fallback.
    */
-  const fetchReports = useCallback(async () => {
-    const [currentReport, history] = await Promise.all([
-      getCurrentAccountReport(id),
-      getAccountReports(id),
-    ]);
+  const hasAggregatedReport = account ? "current_report" in account : false;
+  const needsCurrentReportFallback = Boolean(account) && !hasAggregatedReport;
 
-    return { report: currentReport, pastReports: history };
-  }, [id]);
+  const fetchCurrentReport = useCallback(
+    () => (needsCurrentReportFallback ? getCurrentAccountReport(id) : Promise.resolve(null)),
+    [id, needsCurrentReportFallback]
+  );
 
   const {
-    data: reports,
-    setData: setReports,
-    loading: reportLoading,
-    reload: loadReports,
-  } = useAsyncData(fetchReports, {
-    deps: [id],
+    data: currentReportData,
+    loading: currentReportLoading,
+    reload: loadCurrentReport,
+  } = useAsyncData(fetchCurrentReport, {
+    deps: [id, needsCurrentReportFallback],
     initialData: null,
     fallbackMessage: "Erro ao carregar o relatório da conta. Tente novamente mais tarde.",
     onError: setReportError,
   });
 
-  const report = reports?.report ?? null;
-  const pastReports = reports?.pastReports ?? EMPTY_LIST;
+  const report = hasAggregatedReport ? account.current_report : currentReportData;
+
+  /** Histórico da conta (últimos 12 meses) — continua vindo do endpoint próprio. */
+  const fetchHistory = useCallback(() => getAccountReports(id), [id]);
+
+  const {
+    data: pastReports,
+    loading: historyLoading,
+    reload: loadHistory,
+  } = useAsyncData(fetchHistory, {
+    deps: [id],
+    initialData: EMPTY_LIST,
+    fallbackMessage: "Erro ao carregar o relatório da conta. Tente novamente mais tarde.",
+    onError: setReportError,
+  });
+
+  // Com o agregado disponível o relatório vem do próprio detalhe da conta, então
+  // não há estado de loading próprio a exibir.
+  const reportLoading = hasAggregatedReport ? false : currentReportLoading;
+  const reportRefreshing = currentReportLoading || historyLoading;
 
   /**
-   * Investimentos da conta. A API (`GET /api/v1/investments`) não aceita filtro
-   * por conta e devolve apenas investimentos não liquidados, então filtramos no
-   * cliente pelo `account_id` desta conta.
+   * Investimentos da conta: vêm no detalhe agregado (`account.investments`).
+   * Sem o agregado (backend antigo), a API `GET /api/v1/investments` não aceita
+   * filtro por conta, então filtramos no cliente pelo `account_id`.
    *
    * Fora de contas corretoras nada é carregado (`null`), o que também mantém o
    * estado de carregamento até a conta chegar e o tipo ser conhecido.
    */
+  const hasAggregatedInvestments = account ? Array.isArray(account.investments) : false;
+
   const fetchInvestments = useCallback(async () => {
-    if (!isBrokerAccount) return null;
+    if (!isBrokerAccount || hasAggregatedInvestments) return null;
 
     const data = await getInvestments();
     return data.filter((investment) => String(investment.account_id) === String(id));
-  }, [id, isBrokerAccount]);
+  }, [id, isBrokerAccount, hasAggregatedInvestments]);
 
   const {
-    data: investmentsData,
-    setData: setInvestments,
+    data: investmentsFromList,
     loading: investmentsRequestLoading,
     reload: loadInvestments,
   } = useAsyncData(fetchInvestments, {
-    deps: [id, isBrokerAccount],
+    deps: [id, isBrokerAccount, hasAggregatedInvestments],
     initialData: null,
     fallbackMessage: "Erro ao carregar os investimentos da conta. Tente novamente mais tarde.",
     onError: setInvestmentsError,
   });
 
-  const investments = investmentsData ?? EMPTY_LIST;
-  const investmentsLoading = isBrokerAccount && (investmentsRequestLoading || investmentsData === null);
+  const investments = hasAggregatedInvestments
+    ? account.investments
+    : (investmentsFromList ?? EMPTY_LIST);
+  const investmentsLoading =
+    isBrokerAccount &&
+    !hasAggregatedInvestments &&
+    (investmentsRequestLoading || investmentsFromList === null);
+
+  /**
+   * Recarrega o detalhe (saldo + agregados) e o histórico sem piscar o loading.
+   * Com o agregado disponível, é o único refresh necessário após mutações.
+   */
+  const refreshAccountData = useCallback(async () => {
+    await Promise.all([
+      loadAccount({ silent: true }),
+      loadHistory({ silent: true }),
+      needsCurrentReportFallback
+        ? loadCurrentReport({ silent: true })
+        : Promise.resolve(null),
+    ]);
+  }, [loadAccount, loadHistory, loadCurrentReport, needsCurrentReportFallback]);
+
+  /**
+   * Botão "Atualizar" da seção de investimentos: com o agregado disponível basta
+   * recarregar o detalhe da conta; sem ele, refazemos a listagem antiga.
+   */
+  const refreshInvestments = useCallback(
+    () =>
+      hasAggregatedInvestments
+        ? loadAccount({ silent: true })
+        : loadInvestments({ silent: true, force: true }),
+    [hasAggregatedInvestments, loadAccount, loadInvestments]
+  );
 
   const handleInvestmentCreated = async (created) => {
     setSuccess(`Investimento "${created?.name || "novo"}" criado com sucesso.`);
     setIsCreatingInvestment(false);
 
-    if (created && String(created.account_id) === String(id)) {
-      setInvestments((prev) => [...(prev ?? []), created]);
-    } else {
-      await loadInvestments({ silent: true });
-    }
+    // O detalhe agregado já traz `investments`; sem ele, refazemos a listagem.
+    await Promise.all([
+      loadAccount({ silent: true }),
+      hasAggregatedInvestments ? Promise.resolve(null) : loadInvestments({ silent: true }),
+    ]);
   };
 
   /**
@@ -217,17 +278,6 @@ export default function AccountDetails() {
     try {
       const { updated, errors } = await updateAccountInvestments(id);
 
-      if (updated.length > 0) {
-        // Os itens de `updated` já vêm no formato completo do investimento.
-        setInvestments((prev) =>
-          (prev ?? []).map(
-            (investment) =>
-              updated.find((item) => String(item.id) === String(investment.id)) ??
-              investment
-          )
-        );
-      }
-
       setQuoteErrors(errors);
 
       if (updated.length === 0 && errors.length === 0) {
@@ -240,9 +290,13 @@ export default function AccountDetails() {
         setSuccess(`Cotações de ${updated.length} investimento(s) atualizadas com sucesso.`);
       }
 
-      // O endpoint consolida o relatório mensal de cada investimento: saldo e
-      // relatórios da conta podem mudar junto.
-      await Promise.all([loadAccount(), loadReports({ silent: true })]);
+      // O endpoint consolida o relatório mensal de cada investimento: saldo,
+      // investimentos e relatórios da conta podem mudar junto. Recarregamos o
+      // detalhe agregado (e o histórico) em vez de remendar o estado local.
+      await Promise.all([
+        refreshAccountData(),
+        hasAggregatedInvestments ? Promise.resolve(null) : loadInvestments({ silent: true }),
+      ]);
     } catch (err) {
       handleApiError(
         err,
@@ -284,8 +338,9 @@ export default function AccountDetails() {
 
     setIsTransferring(false);
 
-    // Recarrega a conta (saldo atualizado) e as demais contas usadas no formulário.
-    await Promise.all([loadAccount(), loadAccounts(), loadReports({ silent: true })]);
+    // Recarrega o detalhe (saldo/agregados + histórico) e as demais contas
+    // usadas no formulário.
+    await Promise.all([refreshAccountData(), loadAccounts()]);
   };
 
   const handleConsolidate = async (e) => {
@@ -295,12 +350,11 @@ export default function AccountDetails() {
     setSuccess(null);
 
     try {
-      const data = await consolidateReport(id, reportDate);
-      setReports((prev) => ({ report: data, pastReports: prev?.pastReports ?? [] }));
+      await consolidateReport(id, reportDate);
       setSuccess("Relatório consolidado com sucesso.");
 
-      // O saldo da conta e o histórico mudam junto com a consolidação.
-      await Promise.all([loadAccount(), loadReports({ silent: true })]);
+      // O saldo da conta, o relatório do mês e o histórico mudam junto.
+      await refreshAccountData();
     } catch (err) {
       handleApiError(err, "Erro ao consolidar o relatório. Tente novamente.");
       console.error(err);
@@ -461,10 +515,10 @@ export default function AccountDetails() {
               <button
                 type="button"
                 className="btn-secondary"
-                onClick={() => loadReports({ silent: true, force: true })}
-                disabled={reportLoading}
+                onClick={() => refreshAccountData()}
+                disabled={reportRefreshing}
               >
-                {reportLoading ? (
+                {reportRefreshing ? (
                   <Loader2 className="animate-spin" size={18} />
                 ) : (
                   <RefreshCw size={18} />
@@ -500,7 +554,7 @@ export default function AccountDetails() {
             {reportError && (
               <div className="error-message">
                 <span>{reportError}</span>
-                <button type="button" className="btn-link" onClick={() => loadReports()}>
+                <button type="button" className="btn-link" onClick={() => refreshAccountData()}>
                   Tentar novamente
                 </button>
               </div>
@@ -592,7 +646,7 @@ export default function AccountDetails() {
                   <button
                     type="button"
                     className="btn-secondary btn-section-action"
-                    onClick={() => loadInvestments({ silent: true, force: true })}
+                    onClick={() => refreshInvestments()}
                     disabled={investmentsLoading}
                   >
                     {investmentsLoading ? (
@@ -742,7 +796,7 @@ export default function AccountDetails() {
               </span>
             </div>
 
-            {reportLoading && previousMonths.length === 0 ? (
+            {historyLoading && previousMonths.length === 0 ? (
               <div className="report-loading">
                 <Loader2 className="animate-spin" size={20} />
                 <span>Carregando histórico...</span>
@@ -789,7 +843,7 @@ export default function AccountDetails() {
               </h2>
             </div>
 
-            {reportLoading && previousMonths.length === 0 ? (
+            {historyLoading && previousMonths.length === 0 ? (
               <div className="report-loading">
                 <Loader2 className="animate-spin" size={20} />
                 <span>Carregando gráfico...</span>

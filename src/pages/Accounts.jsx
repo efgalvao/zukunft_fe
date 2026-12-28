@@ -7,7 +7,6 @@ import {
   X,
   Trash2,
   Receipt,
-  FileBarChart,
   CheckCircle2,
   Pencil,
 } from "lucide-react";
@@ -15,7 +14,6 @@ import {
   createAccount,
   updateAccount,
   deleteAccount,
-  consolidateReport,
   ACCOUNT_TYPE_OPTIONS,
   accountTypeLabel,
 } from "../services/accounts";
@@ -24,7 +22,7 @@ import { getInvestments } from "../services/investments";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 import { useAsyncData } from "../hooks/useAsyncData";
-import { formatCurrency, formatReference } from "../utils/format";
+import { formatCurrency } from "../utils/format";
 
 const DEFAULT_TYPE = ACCOUNT_TYPE_OPTIONS[0].value;
 
@@ -61,21 +59,25 @@ export default function Accounts() {
   const [editSubmitting, setEditSubmitting] = useState(false);
   const [editFormErrors, setEditFormErrors] = useState({});
 
-  // Exclusão e consolidação
+  // Exclusão
   const [deletingId, setDeletingId] = useState(null);
-  const [consolidatingId, setConsolidatingId] = useState(null);
-  const [reports, setReports] = useState({});
 
   const [investmentsError, setInvestmentsError] = useState(null);
 
   /**
-   * Investimentos da listagem. A API (`GET /api/v1/investments`) não aceita
-   * filtro por conta e devolve apenas investimentos ativos (`released: false`),
-   * então agrupamos no cliente pelo `account_id` somando o `balance` (valor
-   * atual total do investimento), mesmo critério usado em AccountDetails.jsx.
-   * Resultado: saldo por conta (`{ [accountId]: "150.00" }`).
+   * O backend já entrega `investments_total` por conta (§ 2.1 do
+   * `api-backend-changes.md`), então a listagem resolve tudo com o
+   * `GET /api/v1/accounts` do cache de referência. Enquanto o campo não vier
+   * em todas as contas, mantemos o fallback que soma `GET /api/v1/investments`
+   * agrupado pelo `account_id` (`{ [accountId]: "150.00" }`).
    */
+  const hasInvestmentsTotal =
+    accounts.length > 0 && accounts.every((account) => account.investments_total != null);
+  const needsInvestmentsFallback = accounts.length > 0 && !hasInvestmentsTotal;
+
   const fetchInvestments = useCallback(async () => {
+    if (!needsInvestmentsFallback) return {};
+
     const data = await getInvestments();
     const totals = {};
 
@@ -90,7 +92,7 @@ export default function Accounts() {
     return Object.fromEntries(
       Object.entries(totals).map(([key, total]) => [key, total.toFixed(2)])
     );
-  }, []);
+  }, [needsInvestmentsFallback]);
 
   const {
     data: investmentsByAccount,
@@ -98,6 +100,7 @@ export default function Accounts() {
     loading: investmentsLoading,
     reload: loadInvestments,
   } = useAsyncData(fetchInvestments, {
+    deps: [needsInvestmentsFallback],
     initialData: {},
     fallbackMessage: "Erro ao carregar o saldo em investimentos. Tente novamente mais tarde.",
     onError: setInvestmentsError,
@@ -136,7 +139,12 @@ export default function Accounts() {
       const created = await createAccount({ name: name.trim(), type });
 
       if (created) {
-        setAccounts((prev) => [created, ...prev]);
+        // Conta recém-criada não tem investimentos: "0.00" mantém a listagem no
+        // caminho agregado (sem disparar o fallback de `GET /investments`).
+        setAccounts((prev) => [
+          { ...created, investments_total: created.investments_total ?? "0.00" },
+          ...prev,
+        ]);
       } else {
         await loadAccounts();
       }
@@ -201,11 +209,6 @@ export default function Accounts() {
     try {
       await deleteAccount(account.id);
       setAccounts((prev) => prev.filter((item) => item.id !== account.id));
-      setReports((prev) => {
-        const next = { ...prev };
-        delete next[account.id];
-        return next;
-      });
       setInvestmentsByAccount((prev) => {
         const next = { ...prev };
         delete next[String(account.id)];
@@ -335,8 +338,8 @@ export default function Accounts() {
 
       <div className="accounts-grid">
         {accounts.map((account) => {
-          const report = reports[account.id];
-          const investmentsBalance = investmentsByAccount[String(account.id)];
+          const investmentsBalance =
+            account.investments_total ?? investmentsByAccount[String(account.id)];
           const isEditing = editingId === account.id;
 
           return (
@@ -461,7 +464,7 @@ export default function Accounts() {
                     <div className="balance-subrow">
                       <span className="balance-label">Investimentos</span>
                       <span className="balance-investments">
-                        {investmentsBalance !== undefined
+                        {investmentsBalance != null
                           ? formatCurrency(investmentsBalance)
                           : investmentsLoading || investmentsError
                             ? "—"
@@ -469,31 +472,6 @@ export default function Accounts() {
                       </span>
                     </div>
                   </div>
-
-                  {report && (
-                    <div className="report-summary">
-                      <span className="report-title">
-                        Relatório do mês
-                        {report.reference ? ` · ${formatReference(report.reference)}` : ""}
-                      </span>
-                      <div className="report-row">
-                        <span>Receitas</span>
-                        <span className="positive">{formatCurrency(report.month_income)}</span>
-                      </div>
-                      <div className="report-row">
-                        <span>Despesas</span>
-                        <span className="negative">{formatCurrency(report.month_expense)}</span>
-                      </div>
-                      <div className="report-row">
-                        <span>Saldo do mês</span>
-                        <span>{formatCurrency(report.month_balance)}</span>
-                      </div>
-                      <div className="report-row">
-                        <span>Saldo final</span>
-                        <span>{formatCurrency(report.final_account_balance)}</span>
-                      </div>
-                    </div>
-                  )}
 
                   <div className="account-actions">
                     <button
@@ -862,42 +840,6 @@ export default function Accounts() {
         .balance-amount.negative,
         .negative {
           color: #ff3b3b;
-        }
-
-        .positive {
-          color: #22c55e;
-        }
-
-        .report-summary {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-          padding: 16px;
-          border-radius: 12px;
-          background-color: var(--code-bg);
-          border: 1px solid var(--border);
-        }
-
-        .report-title {
-          font-size: 13px;
-          font-weight: 600;
-          text-transform: uppercase;
-          letter-spacing: 0.5px;
-          color: var(--text);
-        }
-
-        .report-row {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          gap: 12px;
-          font-size: 14px;
-          color: var(--text);
-        }
-
-        .report-row span:last-child {
-          font-family: var(--mono);
-          color: var(--text-h);
         }
 
         .account-actions {

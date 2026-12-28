@@ -35,9 +35,10 @@ function normalizeAccount(item) {
 
   const attributes = attributesOf(item);
   const accountType = attributes.account_type ?? attributes.type ?? null;
+  const id = resourceId(item, attributes);
 
-  return {
-    id: resourceId(item, attributes),
+  const account = {
+    id,
     name: attributes.name ?? "",
     user_id: attributes.user_id ?? null,
     account_type: accountType,
@@ -45,16 +46,40 @@ function normalizeAccount(item) {
     type: accountType,
     balance: attributes.balance ?? "0.00",
   };
+
+  // Campos aditivos do contrato (`api-backend-changes.md` § 2.1 e § 2.3) só
+  // entram no objeto quando o backend os entrega: a presença da chave é o
+  // sinal de "agregado disponível" usado pelas telas (e `current_report` pode
+  // vir presente-e-`null`, que significa "sem relatório no mês").
+  if ("investments_total" in attributes) {
+    account.investments_total = attributes.investments_total ?? null;
+  }
+
+  if ("current_report" in attributes) {
+    account.current_report = attributes.current_report
+      ? normalizeReportResource(attributes.current_report)
+      : null;
+  }
+
+  if (Array.isArray(attributes.investments)) {
+    account.investments = attributes.investments
+      .map(normalizeInvestment)
+      .filter(Boolean)
+      .map((investment) =>
+        investment.account_id == null ? { ...investment, account_id: id } : investment
+      );
+  }
+
+  return account;
 }
 
-function normalizeReport(data) {
-  if (!data || typeof data !== "object") return null;
+function normalizeReportResource(resource, fallbackId = null) {
+  if (!resource || typeof resource !== "object") return null;
 
-  const resource = extractResource(data);
   const attributes = attributesOf(resource);
 
   return {
-    id: resourceId(resource, attributes) ?? data.id ?? null,
+    id: resourceId(resource, attributes) ?? fallbackId,
     reference: attributes.reference ?? null,
     date: attributes.date ?? null,
     updated_at: attributes.updated_at ?? resource.updated_at ?? null,
@@ -67,6 +92,12 @@ function normalizeReport(data) {
     month_earnings: attributes.month_earnings ?? "0.00",
     invoice_payment: attributes.invoice_payment ?? "0.00",
   };
+}
+
+function normalizeReport(data) {
+  if (!data || typeof data !== "object") return null;
+
+  return normalizeReportResource(extractResource(data), data.id ?? null);
 }
 
 function extractAccount(data) {
@@ -107,6 +138,8 @@ export async function consolidateReport(id, date) {
     `${ACCOUNTS_PATH}/${id}/consolidate_report`,
     date ? { date } : {}
   );
+  // Consolidar movimenta o saldo/relatório da conta na listagem.
+  invalidateReferenceData("accounts");
   return normalizeReport(response.data);
 }
 
@@ -130,6 +163,9 @@ function normalizeInvestmentUpdateError(item) {
 export async function updateAccountInvestments(id) {
   const response = await api.get(`${ACCOUNTS_PATH}/${id}/update_investments`);
   const data = response.data ?? {};
+
+  // Cotações atualizadas mudam `investments_total`/saldo da conta.
+  invalidateReferenceData("accounts");
 
   return {
     updated: (Array.isArray(data.updated) ? data.updated : [])
