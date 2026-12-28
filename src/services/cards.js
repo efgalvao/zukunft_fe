@@ -39,11 +39,16 @@ function normalizeCard(item) {
     type: accountType,
     balance: attributes.balance ?? "0.00",
     expenses_by_category: normalizeExpensesByCategory(attributes.expenses_by_category),
-    // Campos aditivos do contrato (`api-backend-changes.md` § 4.3) já calculados
-    // pelo backend e enviados no `show`.
-    invoice_total: attributes.invoice_total ?? "0.00",
     expenses_count: attributes.expenses_count ?? null,
   };
+
+  // Campo aditivo do contrato (`api-backend-changes.md` § 4.3/§ 4.1): só entra
+  // quando a chave existe em `attributes`. `POST`/`PATCH /cards` não devolvem
+  // `invoice_total`, então a chave ausente preserva o valor já conhecido no
+  // merge da edição (`cardInvoiceTotal` trata ausente como zero).
+  if ("invoice_total" in attributes) {
+    card.invoice_total = attributes.invoice_total ?? "0.00";
+  }
 
   return card;
 }

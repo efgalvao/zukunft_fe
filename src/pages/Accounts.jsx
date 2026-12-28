@@ -360,9 +360,9 @@ export default function Accounts() {
                           startEditing(account);
                         }}
                         title="Editar Conta"
+                        aria-label="Editar Conta"
                       >
                         <Pencil size={16} />
-                        <span>Editar</span>
                       </button>
                       <button
                         className="btn-secondary btn-card-action btn-delete-account"
@@ -372,6 +372,7 @@ export default function Accounts() {
                         }}
                         disabled={deletingId === account.id}
                         title="Excluir Conta"
+                        aria-label="Excluir Conta"
                       >
                         {deletingId === account.id ? (
                           <Loader2 className="animate-spin" size={16} />
@@ -651,9 +652,10 @@ export default function Accounts() {
           gap: 12px;
         }
 
-        .btn-edit-account {
-          padding: 6px 12px;
-          font-size: 14px;
+        .account-card-actions {
+          display: flex;
+          align-items: center;
+          gap: 8px;
         }
 
         .edit-form {
@@ -764,7 +766,6 @@ export default function Accounts() {
         }
 
         .btn-delete-account {
-          margin-left: auto;
           color: #ff3b3b;
           border-color: rgba(255, 59, 59, 0.4);
         }

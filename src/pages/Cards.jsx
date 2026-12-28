@@ -8,8 +8,9 @@ import {
   Trash2,
   Receipt,
   CheckCircle2,
+  Pencil,
 } from "lucide-react";
-import { createCard, updateCard, deleteCard } from "../services/cards";
+import { createCard, updateCard, deleteCard, cardInvoiceTotal } from "../services/cards";
 import { getCardsReference } from "../services/referenceData";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
@@ -236,6 +237,7 @@ export default function Cards() {
         {cards.map((card) => {
           const isEditing = editingId === card.id;
           const balance = Number(card.balance) || 0;
+          const invoiceTotal = cardInvoiceTotal(card);
 
           return (
             <div
@@ -295,23 +297,50 @@ export default function Cards() {
                         <span className="card-type">Cartão de Crédito</span>
                       </div>
                     </div>
-                    <button
-                      className="btn-secondary btn-edit-card"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        startEditing(card);
-                      }}
-                      title="Editar Cartão"
-                    >
-                      Editar
-                    </button>
+                    <div className="card-header-actions">
+                      <button
+                        className="btn-secondary btn-card-action btn-edit-card"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startEditing(card);
+                        }}
+                        title="Editar Cartão"
+                        aria-label="Editar Cartão"
+                      >
+                        <Pencil size={16} />
+                      </button>
+                      <button
+                        className="btn-secondary btn-card-action btn-delete-card"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteCard(card);
+                        }}
+                        disabled={deletingId === card.id}
+                        title="Excluir Cartão"
+                        aria-label="Excluir Cartão"
+                      >
+                        {deletingId === card.id ? (
+                          <Loader2 className="animate-spin" size={16} />
+                        ) : (
+                          <Trash2 size={16} />
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   <div className="card-balance">
-                    <span className="balance-label">Fatura Atual</span>
-                    <span className={`balance-amount ${balance < 0 ? "negative" : ""}`}>
-                      {formatCurrency(card.balance)}
-                    </span>
+                    <div className="card-balance-main">
+                      <span className="balance-label">Fatura Atual</span>
+                      <span className={`balance-amount ${invoiceTotal < 0 ? "negative" : ""}`}>
+                        {formatCurrency(invoiceTotal)}
+                      </span>
+                    </div>
+                    <div className="balance-subrow">
+                      <span className="balance-label">Limite Utilizado</span>
+                      <span className={`balance-limit ${balance < 0 ? "negative" : ""}`}>
+                        {formatCurrency(balance)}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="card-actions">
@@ -325,22 +354,6 @@ export default function Cards() {
                     >
                       <Receipt size={16} />
                       <span>Transações</span>
-                    </button>
-
-                    <button
-                      className="btn-secondary btn-card-action btn-delete-card"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteCard(card);
-                      }}
-                      disabled={deletingId === card.id}
-                      title="Excluir Cartão"
-                    >
-                      {deletingId === card.id ? (
-                        <Loader2 className="animate-spin" size={16} />
-                      ) : (
-                        <Trash2 size={16} />
-                      )}
                     </button>
                   </div>
                 </>
@@ -582,9 +595,10 @@ export default function Cards() {
           gap: 12px;
         }
 
-        .btn-edit-card {
-          padding: 6px 12px;
-          font-size: 14px;
+        .card-header-actions {
+          display: flex;
+          align-items: center;
+          gap: 8px;
         }
 
         .edit-form {
@@ -633,9 +647,35 @@ export default function Cards() {
         .card-balance {
           display: flex;
           flex-direction: column;
-          gap: 4px;
+          gap: 12px;
           padding-top: 16px;
           border-top: 1px solid var(--border);
+        }
+
+        .card-balance-main {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+
+        .balance-subrow {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 12px;
+          padding-top: 8px;
+          border-top: 1px dashed var(--border);
+        }
+
+        .balance-limit {
+          font-family: var(--mono);
+          font-size: 16px;
+          font-weight: 600;
+          color: var(--text-h);
+        }
+
+        .balance-limit.negative {
+          color: #ff3b3b;
         }
 
         .balance-label {
@@ -660,6 +700,7 @@ export default function Cards() {
           align-items: center;
           gap: 8px;
           margin-top: auto;
+          justify-content: flex-end;
         }
 
         .btn-card-action {
@@ -671,7 +712,6 @@ export default function Cards() {
         }
 
         .btn-delete-card {
-          margin-left: auto;
           color: #ff3b3b;
           border-color: rgba(255, 59, 59, 0.4);
         }
