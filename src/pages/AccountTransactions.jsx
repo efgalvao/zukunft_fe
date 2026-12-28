@@ -28,11 +28,25 @@ import {
   transactionGroupLabel,
   transactionDirection,
 } from "../services/transactions";
-import { getCategoriesReference } from "../services/referenceData";
+import { getCategoriesReference, peekReferenceData } from "../services/referenceData";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 import { useAsyncData } from "../hooks/useAsyncData";
 import { formatCurrency, formatDate, today } from "../utils/format";
+
+/**
+ * Conta da tela: o cache de referência (peek, sem request) evita o
+ * `GET /accounts/:id` na navegação normal. Em deep-link/refresh o cache está
+ * frio e caímos no detalhe da conta.
+ */
+async function resolveAccount(id) {
+  const cached = peekReferenceData("accounts");
+  const account = Array.isArray(cached)
+    ? cached.find((item) => String(item.id) === String(id))
+    : null;
+
+  return account ?? getAccount(id);
+}
 
 function emptyForm() {
   return {
@@ -72,12 +86,15 @@ export default function AccountTransactions() {
   const [anticipateSubmitting, setAnticipateSubmitting] = useState(false);
 
   /**
-   * Conta + categorias (usadas no formulário). Falha nas categorias não impede
-   * a tela: o formulário apenas fica sem opções de categoria.
+   * Conta + categorias (usadas no formulário). A conta vem do cache de
+   * referência (`resolveAccount` → peek) e as categorias do cache da Fase 1,
+   * então a tela resolve tudo com o `GET /accounts/:id/transactions`.
+   * Falha nas categorias não impede a tela: o formulário apenas fica sem
+   * opções de categoria.
    */
   const fetchAccountData = useCallback(async () => {
     const [accountData, categoriesData] = await Promise.all([
-      getAccount(id),
+      resolveAccount(id),
       getCategoriesReference().catch(() => []),
     ]);
 
@@ -221,7 +238,9 @@ export default function AccountTransactions() {
       }
 
       closeForm();
-      await loadTransactions();
+      // O serviço já invalidou `["accounts"]` (saldo mudou): a recarga silenciosa
+      // da lista não pisca o loading e a da conta busca o detalhe atualizado.
+      await loadTransactions({ silent: true });
       await loadAccount({ silent: true });
     } catch (err) {
       const parsed = parseApiError(err, fallbackMessage);
@@ -266,7 +285,7 @@ export default function AccountTransactions() {
         `Transação "${transaction.title}" antecipada para ${formatDate(anticipateDate)}.`
       );
       cancelAnticipate();
-      await loadTransactions();
+      await loadTransactions({ silent: true });
       await loadAccount({ silent: true });
     } catch (err) {
       handleApiError(err, "Erro ao antecipar transação. Tente novamente.");
@@ -277,7 +296,6 @@ export default function AccountTransactions() {
   };
 
   const isIncome = form.type === "Transaction::Income";
-  const isCardAccount = account?.type === "Account::Card";
 
   if (loading && !account) {
     return (

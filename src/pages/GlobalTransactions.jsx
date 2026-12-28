@@ -19,7 +19,7 @@ import {
   transactionTypeLabel,
 } from "../services/transactions";
 import { useAsyncData } from "../hooks/useAsyncData";
-import { formatCurrency, formatDate } from "../utils/format";
+import { formatCurrency, formatDate, toNumber } from "../utils/format";
 
 function toggleValue(list, value) {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
@@ -83,11 +83,17 @@ export default function GlobalTransactions() {
     return map;
   }, [categories]);
 
+  /**
+   * Somatórios por tipo (entradas/saídas). O endpoint opcional
+   * `GET /api/v1/transactions/totals` (`api-backend-changes.md` § 9.4) ainda não
+   * foi entregue pelo backend — e, por ser um endpoint separado, só entra quando
+   * o ganho justificar o 2º request da tela. Até lá a soma local é o fallback.
+   */
   const totals = useMemo(
     () =>
       transactions.reduce(
         (accumulator, transaction) => {
-          const amount = Number(transaction.amount) || 0;
+          const amount = toNumber(transaction.amount);
           if (transactionDirection(transaction) === "inflow") {
             accumulator.incomes += amount;
           } else {
