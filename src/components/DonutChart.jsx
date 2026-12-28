@@ -12,6 +12,7 @@
 // - emptyMessage: texto exibido quando não há valores positivos
 // - showLegend: exibe a legenda abaixo do gráfico (default true)
 import { useMemo } from "react";
+import { formatCurrency, formatPercentage } from "../utils/format";
 
 const DEFAULT_COLORS = [
   "var(--accent)",
@@ -28,20 +29,6 @@ const DEFAULT_COLORS = [
 function toNumber(value) {
   const number = Number(value);
   return Number.isFinite(number) && number > 0 ? number : 0;
-}
-
-function formatCurrency(value) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(value);
-}
-
-function formatPercentage(value) {
-  return `${value.toLocaleString("pt-BR", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}%`;
 }
 
 /**

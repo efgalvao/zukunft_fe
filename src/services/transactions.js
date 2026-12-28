@@ -1,5 +1,6 @@
 // src/services/transactions.js
 import api from "./api";
+import { attributesOf, extractList, normalizeResource, resourceId } from "./normalizers";
 
 function transactionsPath(accountId) {
   return `/api/v1/accounts/${accountId}/transactions`;
@@ -99,10 +100,10 @@ export function transactionKindLabel(value) {
 export function normalizeTransaction(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     title: attributes.title ?? "",
     account_id: attributes.account_id ?? null,
     category_id: attributes.category_id ?? null,
@@ -115,19 +116,8 @@ export function normalizeTransaction(item) {
   };
 }
 
-function extractList(data) {
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  if (Array.isArray(data?.transactions)) return data.transactions;
-  return [];
-}
-
 function extractTransaction(data) {
-  if (!data) return null;
-  if (data.data && !Array.isArray(data.data)) return normalizeTransaction(data.data);
-  if (Array.isArray(data.data)) return normalizeTransaction(data.data[0]);
-  if (data.transaction) return normalizeTransaction(data.transaction);
-  return normalizeTransaction(data);
+  return normalizeResource(data, normalizeTransaction, "transaction");
 }
 
 /**
@@ -138,7 +128,7 @@ export async function getTransactions(accountId, { future = false } = {}) {
   const response = await api.get(transactionsPath(accountId), {
     params: future ? { future: true } : {},
   });
-  return extractList(response.data).map(normalizeTransaction).filter(Boolean);
+  return extractList(response.data, "transactions").map(normalizeTransaction).filter(Boolean);
 }
 
 function buildPayload(payload) {

@@ -11,19 +11,7 @@ import {
 import { getAccounts } from "../services/accounts";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 import InvestmentForm from "../components/InvestmentForm";
-
-function formatCurrency(value) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(Number(value) || 0);
-}
-
-function formatShares(value) {
-  const shares = Number(value);
-  if (!Number.isFinite(shares)) return "—";
-  return `${shares.toLocaleString("pt-BR")} ${shares === 1 ? "cota" : "cotas"}`;
-}
+import { formatCurrency, formatShares } from "../utils/format";
 
 function sortAccountsByName(accounts) {
   return [...accounts].sort((a, b) =>

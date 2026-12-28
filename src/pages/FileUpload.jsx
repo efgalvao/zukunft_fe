@@ -19,13 +19,7 @@ import {
 } from "../services/files";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
-
-function formatCurrency(value) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(Number(value) || 0);
-}
+import { formatCurrency } from "../utils/format";
 
 function sortByName(items) {
   return [...items].sort((a, b) =>

@@ -12,13 +12,7 @@ import {
 import { getCards, createCard, updateCard, deleteCard } from "../services/cards";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
-
-function formatCurrency(value) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(Number(value) || 0);
-}
+import { formatCurrency } from "../utils/format";
 
 export default function Cards() {
   const navigate = useNavigate();

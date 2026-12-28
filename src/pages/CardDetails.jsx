@@ -12,28 +12,7 @@ import { getCard, payInvoice, invoiceTotal } from "../services/cards";
 import { getAccounts } from "../services/accounts";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
-
-function today() {
-  return new Date().toISOString().split("T")[0];
-}
-
-function formatCurrency(value) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(Number(value) || 0);
-}
-
-function formatDate(dateString) {
-  if (!dateString) return "";
-  const date = new Date(`${dateString}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return dateString;
-  return new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(date);
-}
+import { formatCurrency, formatDate, today } from "../utils/format";
 
 export default function CardDetails() {
   const { id } = useParams();

@@ -1,6 +1,14 @@
 // src/services/accounts.js
 import api from "./api";
 import { normalizeInvestment } from "./investments";
+import {
+  attributesOf,
+  extractList,
+  extractResource,
+  normalizeResource,
+  resourceId,
+} from "./normalizers";
+import { invalidateReferenceData } from "./referenceCache";
 
 const ACCOUNTS_PATH = "/api/v1/accounts";
 
@@ -25,11 +33,11 @@ export function accountTypeLabel(accountType) {
 function normalizeAccount(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
   const accountType = attributes.account_type ?? attributes.type ?? null;
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     name: attributes.name ?? "",
     user_id: attributes.user_id ?? null,
     account_type: accountType,
@@ -42,11 +50,11 @@ function normalizeAccount(item) {
 function normalizeReport(data) {
   if (!data || typeof data !== "object") return null;
 
-  const resource = data.data ?? data;
-  const attributes = resource.attributes ?? resource;
+  const resource = extractResource(data);
+  const attributes = attributesOf(resource);
 
   return {
-    id: resource.id ?? data.id ?? null,
+    id: resourceId(resource, attributes) ?? data.id ?? null,
     reference: attributes.reference ?? null,
     date: attributes.date ?? null,
     updated_at: attributes.updated_at ?? resource.updated_at ?? null,
@@ -61,23 +69,13 @@ function normalizeReport(data) {
   };
 }
 
-function extractList(data) {
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  if (Array.isArray(data?.accounts)) return data.accounts;
-  return [];
-}
-
 function extractAccount(data) {
-  if (!data) return null;
-  if (data.data) return normalizeAccount(data.data);
-  if (data.account) return normalizeAccount(data.account);
-  return normalizeAccount(data);
+  return normalizeResource(data, normalizeAccount, "account");
 }
 
 export async function getAccounts() {
   const response = await api.get(ACCOUNTS_PATH);
-  return extractList(response.data).map(normalizeAccount).filter(Boolean);
+  return extractList(response.data, "accounts").map(normalizeAccount).filter(Boolean);
 }
 
 export async function getAccount(id) {
@@ -87,6 +85,7 @@ export async function getAccount(id) {
 
 export async function createAccount({ name, type }) {
   const response = await api.post(ACCOUNTS_PATH, { account: { name, type } });
+  invalidateReferenceData("accounts");
   return extractAccount(response.data);
 }
 
@@ -94,11 +93,13 @@ export async function updateAccount(id, { name, type }) {
   const response = await api.patch(`${ACCOUNTS_PATH}/${id}`, {
     account: { name, type },
   });
+  invalidateReferenceData("accounts");
   return extractAccount(response.data);
 }
 
 export async function deleteAccount(id) {
   await api.delete(`${ACCOUNTS_PATH}/${id}`);
+  invalidateReferenceData("accounts");
 }
 
 export async function consolidateReport(id, date) {
@@ -140,13 +141,6 @@ export async function updateAccountInvestments(id) {
   };
 }
 
-function extractReportList(data) {
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  if (Array.isArray(data?.account_reports)) return data.account_reports;
-  return [];
-}
-
 /**
  * Relatório do mês corrente da conta. A API cria um relatório zerado quando a
  * conta ainda não possui um no mês, então a tela de detalhes sempre tem o que
@@ -176,6 +170,6 @@ export async function getAccountReports(id, { startDate, endDate } = {}) {
   if (endDate) params.end_date = endDate;
 
   const response = await api.get(`${ACCOUNTS_PATH}/${id}/account_reports`, { params });
-  return extractReportList(response.data).map(normalizeReport).filter(Boolean);
+  return extractList(response.data, "account_reports").map(normalizeReport).filter(Boolean);
 }
 

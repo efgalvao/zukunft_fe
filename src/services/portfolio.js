@@ -1,6 +1,7 @@
 // src/services/portfolio.js
 import api from "./api";
 import { toMoneyString } from "./financings";
+import { attributesOf, extractResource } from "./normalizers";
 
 // Recurso "singleton" por usuário: nunca recebe `:id`.
 const PORTFOLIO_TARGETS_PATH = "/api/v1/portfolio/targets";
@@ -31,11 +32,11 @@ function normalizeTarget(item) {
 function normalizePortfolioTargets(data) {
   if (!data || typeof data !== "object") return null;
 
-  const resource = data.data && !Array.isArray(data.data) ? data.data : data;
-  const attributes = resource.attributes ?? resource;
+  const resource = extractResource(data);
+  const attributes = attributesOf(resource);
 
   return {
-    id: resource.id ?? attributes.user_id ?? null,
+    id: resource?.id ?? attributes.user_id ?? null,
     user_id: attributes.user_id ?? null,
     total_patrimony: attributes.total_patrimony ?? "0.00",
     classes: Array.isArray(attributes.classes)

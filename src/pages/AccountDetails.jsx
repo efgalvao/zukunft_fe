@@ -35,6 +35,14 @@ import TransferForm from "../components/TransferForm";
 import InvestmentForm from "../components/InvestmentForm";
 import LineChart from "../components/LineChart";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import {
+  formatCurrency,
+  formatDate,
+  formatDateTime,
+  formatReference,
+  formatShares,
+  today,
+} from "../utils/format";
 
 const MONTH_LABELS = [
   "jan",
@@ -55,10 +63,6 @@ const MONTH_LABELS = [
 // (`AccountReportRepository.past_reports(id, 6)`).
 const PAST_MONTHS_LIMIT = 6;
 
-function today() {
-  return new Date().toISOString().split("T")[0];
-}
-
 function parseReportDate(dateString) {
   if (!dateString) return null;
   const date = new Date(`${dateString}T00:00:00`);
@@ -71,53 +75,6 @@ function formatMonthLabel(dateString) {
 
   return `${MONTH_LABELS[date.getMonth()]}/${String(date.getFullYear()).slice(2)}`;
 }
-
-function formatCurrency(value) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(Number(value) || 0);
-}
-
-function formatShares(value) {
-  const shares = Number(value);
-  if (!Number.isFinite(shares)) return "—";
-  return `${shares.toLocaleString("pt-BR")} ${shares === 1 ? "cota" : "cotas"}`;
-}
-
-function formatDate(dateString) {
-  if (!dateString) return "";
-  const date = parseReportDate(dateString);
-  if (!date) return dateString;
-  return new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(date);
-}
-
-function formatDateTime(dateString) {
-  if (!dateString) return "";
-  const date = new Date(dateString);
-  if (Number.isNaN(date.getTime())) return dateString;
-  return new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-}
-
-function formatReference(reference) {
-  if (reference === null || reference === undefined || reference === "") return "";
-  // A API expõe `reference` como inteiro (ex.: 223 = 02/2023), então completamos
-  // com zero à esquerda antes de formatar como MM/AA.
-  const value = String(reference).padStart(4, "0");
-  if (value.length !== 4) return value;
-  return `${value.slice(0, 2)}/${value.slice(2)}`;
-}
-
 
 export default function AccountDetails() {
   const { id } = useParams();

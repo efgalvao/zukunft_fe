@@ -23,21 +23,9 @@ import {
 import { getInvestments } from "../services/investments";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
+import { formatCurrency, formatReference } from "../utils/format";
 
 const DEFAULT_TYPE = ACCOUNT_TYPE_OPTIONS[0].value;
-
-function formatCurrency(value) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(Number(value) || 0);
-}
-
-function formatReference(reference) {
-  const value = reference ? String(reference) : "";
-  if (value.length !== 4) return value;
-  return `${value.slice(0, 2)}/${value.slice(2)}`;
-}
 
 export default function Accounts() {
   const navigate = useNavigate();

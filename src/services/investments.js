@@ -2,6 +2,7 @@
 import api from "./api";
 import { toMoneyString } from "./financings";
 import { TRANSACTION_GROUP_OPTIONS } from "./transactions";
+import { attributesOf, extractList, normalizeResource, resourceId } from "./normalizers";
 
 const INVESTMENTS_PATH = "/api/v1/investments";
 
@@ -80,10 +81,10 @@ export function negotiationKindLabel(value) {
 function normalizeNegotiation(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     kind: attributes.kind ?? null,
     date: attributes.date ?? "",
     shares: Number(attributes.shares ?? 0),
@@ -96,10 +97,10 @@ function normalizeNegotiation(item) {
 function normalizePosition(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     date: attributes.date ?? "",
     shares: Number(attributes.shares ?? 0),
     amount: attributes.amount ?? "0.00",
@@ -109,10 +110,10 @@ function normalizePosition(item) {
 function normalizeDividend(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     date: attributes.date ?? "",
     shares: Number(attributes.shares ?? 0),
     amount: attributes.amount ?? "0.00",
@@ -122,10 +123,10 @@ function normalizeDividend(item) {
 function normalizeInterestOnEquity(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     date: attributes.date ?? "",
     amount: attributes.amount ?? "0.00",
   };
@@ -142,10 +143,10 @@ function normalizeCollection(value, normalizer) {
 export function normalizeInvestment(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     name: attributes.name ?? "",
     account_id: attributes.account_id ?? null,
     kind: attributes.kind ?? null,
@@ -170,27 +171,13 @@ export function normalizeInvestment(item) {
   };
 }
 
-function extractList(data) {
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  if (Array.isArray(data?.investments)) return data.investments;
-  return [];
-}
-
 function extractInvestment(data) {
-  if (!data) return null;
-  if (data.data && !Array.isArray(data.data)) return normalizeInvestment(data.data);
-  if (Array.isArray(data.data)) return normalizeInvestment(data.data[0]);
-  if (data.investment) return normalizeInvestment(data.investment);
-  return normalizeInvestment(data);
+  return normalizeResource(data, normalizeInvestment, "investment");
 }
 
+/** Sub-recurso (`negotiation`, `position`, ...) devolvido em envelope próprio. */
 function extractRecord(data, key, normalizer) {
-  if (!data) return null;
-  if (data.data && !Array.isArray(data.data)) return normalizer(data.data);
-  if (Array.isArray(data.data)) return normalizer(data.data[0]);
-  if (data[key]) return normalizer(data[key]);
-  return normalizer(data);
+  return normalizeResource(data, normalizer, key);
 }
 
 function isBlank(value) {
@@ -297,7 +284,7 @@ function buildInterestOnEquityPayload(payload) {
 
 export async function getInvestments() {
   const response = await api.get(INVESTMENTS_PATH);
-  return extractList(response.data).map(normalizeInvestment).filter(Boolean);
+  return extractList(response.data, "investments").map(normalizeInvestment).filter(Boolean);
 }
 
 export async function getInvestment(id) {
@@ -338,7 +325,7 @@ export async function liquidateInvestment(id) {
 
 export async function getNegotiations(investmentId) {
   const response = await api.get(subResourcePath(investmentId, "negotiations"));
-  return extractList(response.data).map(normalizeNegotiation).filter(Boolean);
+  return extractList(response.data, "negotiations").map(normalizeNegotiation).filter(Boolean);
 }
 
 export async function createNegotiation(investmentId, payload) {
@@ -350,7 +337,7 @@ export async function createNegotiation(investmentId, payload) {
 
 export async function getPositions(investmentId) {
   const response = await api.get(subResourcePath(investmentId, "positions"));
-  return extractList(response.data).map(normalizePosition).filter(Boolean);
+  return extractList(response.data, "positions").map(normalizePosition).filter(Boolean);
 }
 
 export async function createPosition(investmentId, payload) {
@@ -362,7 +349,7 @@ export async function createPosition(investmentId, payload) {
 
 export async function getDividends(investmentId) {
   const response = await api.get(subResourcePath(investmentId, "dividends"));
-  return extractList(response.data).map(normalizeDividend).filter(Boolean);
+  return extractList(response.data, "dividends").map(normalizeDividend).filter(Boolean);
 }
 
 export async function createDividend(investmentId, payload) {
@@ -374,7 +361,9 @@ export async function createDividend(investmentId, payload) {
 
 export async function getInterestOnEquities(investmentId) {
   const response = await api.get(subResourcePath(investmentId, "interest_on_equities"));
-  return extractList(response.data).map(normalizeInterestOnEquity).filter(Boolean);
+  return extractList(response.data, "interest_on_equities")
+    .map(normalizeInterestOnEquity)
+    .filter(Boolean);
 }
 
 export async function createInterestOnEquity(investmentId, payload) {

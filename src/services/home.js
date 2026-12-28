@@ -1,6 +1,7 @@
 // src/services/home.js
 import api from "./api";
 import { normalizeTransaction } from "./transactions";
+import { attributesOf, extractList, extractResource, toArray } from "./normalizers";
 
 const HOME_PATH = "/api/v1/home";
 const SUMMARY_PATH = "/api/v1/summary";
@@ -49,14 +50,10 @@ function periodParams({ month, year } = {}) {
   return params;
 }
 
-function toArray(value) {
-  return Array.isArray(value) ? value : [];
-}
-
 function normalizeReport(resource) {
   if (!resource || typeof resource !== "object") return null;
 
-  const attributes = resource.attributes ?? resource;
+  const attributes = attributesOf(resource);
 
   return {
     id: attributes.id ?? null,
@@ -211,7 +208,7 @@ function normalizeAllocation(allocation) {
 /** `GET /api/v1/home` — usuário autenticado + período corrente. */
 export async function getHome() {
   const response = await api.get(HOME_PATH);
-  const data = response.data?.data ?? response.data ?? {};
+  const data = extractResource(response.data) ?? {};
   const period = data.current_period ?? null;
 
   return {
@@ -229,7 +226,7 @@ export async function getHome() {
 /** `GET /api/v1/summary` — resumo consolidado do mês corrente (dashboard). */
 export async function getSummary() {
   const response = await api.get(SUMMARY_PATH);
-  const data = response.data?.data ?? response.data ?? {};
+  const data = extractResource(response.data) ?? {};
   const expenseByCategory = data.expense_by_category ?? {};
   const report = normalizeReport(data.user_report);
   const expensesByGroup = normalizeTotalsHash(data.expenses_by_group);
@@ -272,7 +269,7 @@ export async function getPastSummary({ month, year } = {}) {
   const response = await api.get(PAST_SUMMARY_PATH, {
     params: periodParams({ month, year }),
   });
-  const data = response.data?.data ?? response.data ?? {};
+  const data = extractResource(response.data) ?? {};
 
   return {
     summary: normalizeReport(data.summary),
@@ -310,9 +307,7 @@ export async function getGlobalTransactions({ groups = [], categories = [] } = {
   const search = query.toString();
   const response = await api.get(search ? `${TRANSACTIONS_PATH}?${search}` : TRANSACTIONS_PATH);
 
-  const list = Array.isArray(response.data) ? response.data : toArray(response.data?.data);
-
-  return list.map(normalizeTransaction).filter(Boolean);
+  return extractList(response.data).map(normalizeTransaction).filter(Boolean);
 }
 
 /** Extrai o nome do arquivo do header `Content-Disposition` (exposto no CORS). */

@@ -26,6 +26,12 @@ import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 import DonutChart from "../components/DonutChart";
 import LineChart from "../components/LineChart";
+import {
+  formatCurrency,
+  formatPercentage,
+  formatReference,
+  formatSignedPercentage,
+} from "../utils/format";
 
 // Mesmo recorte do legado/organizer_v2: até 6 relatórios anteriores.
 const PAST_MONTHS_LIMIT = 6;
@@ -48,39 +54,6 @@ const MONTH_LABELS = [
 function toNumber(value) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function formatCurrency(value) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(toNumber(value));
-}
-
-function formatPercentage(value) {
-  return `${toNumber(value).toLocaleString("pt-BR", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}%`;
-}
-
-function formatSignedPercentage(value) {
-  const parsed = toNumber(value);
-  return `${parsed > 0 ? "+" : ""}${formatPercentage(parsed)}`;
-}
-
-/**
- * A API expõe `reference` como "12/26" ou como inteiro (ex.: 223 = 02/23),
- * então completamos com zero à esquerda antes de formatar como MM/AA.
- */
-function formatReference(reference) {
-  if (reference === null || reference === undefined || reference === "") return "";
-
-  const value = String(reference);
-  if (value.includes("/")) return value;
-
-  const padded = value.padStart(4, "0");
-  return padded.length === 4 ? `${padded.slice(0, 2)}/${padded.slice(2)}` : value;
 }
 
 function parseReportDate(dateString) {

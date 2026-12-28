@@ -1,5 +1,6 @@
 // src/services/financings.js
 import api from "./api";
+import { attributesOf, extractList, normalizeResource, resourceId } from "./normalizers";
 
 const FINANCINGS_PATH = "/api/v1/financings";
 
@@ -60,10 +61,10 @@ export function toMoneyString(value) {
 function normalizePayment(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     financing_id: attributes.financing_id ?? null,
     ordinary: attributes.ordinary ?? true,
     // `parcel` é calculado pela API e nunca é enviado no payload.
@@ -86,13 +87,13 @@ function normalizePayment(item) {
 function normalizeFinancing(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
   const payments = Array.isArray(attributes.payments)
     ? attributes.payments.map(normalizePayment).filter(Boolean)
     : null;
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     name: attributes.name ?? "",
     user_id: attributes.user_id ?? null,
     installments: Number(attributes.installments ?? 0),
@@ -101,26 +102,12 @@ function normalizeFinancing(item) {
   };
 }
 
-function extractList(data) {
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  if (Array.isArray(data?.financings)) return data.financings;
-  return [];
-}
-
 function extractFinancing(data) {
-  if (!data) return null;
-  if (data.data && !Array.isArray(data.data)) return normalizeFinancing(data.data);
-  if (data.financing) return normalizeFinancing(data.financing);
-  return normalizeFinancing(data);
+  return normalizeResource(data, normalizeFinancing, "financing");
 }
 
 function extractPayment(data) {
-  if (!data) return null;
-  if (data.data && !Array.isArray(data.data)) return normalizePayment(data.data);
-  if (Array.isArray(data.data)) return normalizePayment(data.data[0]);
-  if (data.payment) return normalizePayment(data.payment);
-  return normalizePayment(data);
+  return normalizeResource(data, normalizePayment, "payment");
 }
 
 /**
@@ -188,7 +175,7 @@ function buildPaymentPayload(payload) {
 
 export async function getFinancings() {
   const response = await api.get(FINANCINGS_PATH);
-  return extractList(response.data).map(normalizeFinancing).filter(Boolean);
+  return extractList(response.data, "financings").map(normalizeFinancing).filter(Boolean);
 }
 
 export async function getFinancing(id) {

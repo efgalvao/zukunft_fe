@@ -31,26 +31,7 @@ import {
 import { getCategories } from "../services/categories";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
-
-const TODAY = () => new Date().toISOString().split("T")[0];
-
-function formatCurrency(value) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(Number(value) || 0);
-}
-
-function formatDate(dateString) {
-  if (!dateString) return "";
-  const date = new Date(`${dateString}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return dateString;
-  return new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(date);
-}
+import { formatCurrency, formatDate, today } from "../utils/format";
 
 function emptyForm() {
   return {
@@ -58,7 +39,7 @@ function emptyForm() {
     amount: "",
     type: "Transaction::Expense",
     categoryId: "",
-    date: TODAY(),
+    date: today(),
     parcels: "1",
     group: TRANSACTION_GROUP_OPTIONS[0].value,
     recurrence: TRANSACTION_RECURRENCE_OPTIONS[0].value,
@@ -183,7 +164,7 @@ export default function AccountTransactions() {
         : "",
       type: isIncome ? "Transaction::Income" : "Transaction::Expense",
       categoryId: transaction.category_id ? String(transaction.category_id) : "",
-      date: transaction.date || TODAY(),
+      date: transaction.date || today(),
       parcels: "1",
       group: transaction.group || (isIncome ? "" : TRANSACTION_GROUP_OPTIONS[0].value),
       recurrence: transaction.recurrence || TRANSACTION_RECURRENCE_OPTIONS[0].value,
@@ -272,7 +253,7 @@ export default function AccountTransactions() {
 
   const startAnticipate = (transaction) => {
     setAnticipatingId(transaction.id);
-    setAnticipateDate(transaction.date || TODAY());
+    setAnticipateDate(transaction.date || today());
     setError(null);
     setSuccess(null);
   };

@@ -8,20 +8,7 @@ import {
 } from "../services/portfolio";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
-
-function formatCurrency(value) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(Number(value) || 0);
-}
-
-function formatPercentage(value) {
-  return `${(Number(value) || 0).toLocaleString("pt-BR", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}%`;
-}
+import { formatCurrency, formatPercentage } from "../utils/format";
 
 // Mantém as barras dentro do track quando a API devolve percentuais fora de 0–100.
 function clampPercentage(value) {

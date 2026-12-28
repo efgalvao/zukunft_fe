@@ -1,5 +1,7 @@
 // src/services/cards.js
 import api from "./api";
+import { attributesOf, extractList, normalizeResource, resourceId } from "./normalizers";
+import { invalidateReferenceData } from "./referenceCache";
 
 const CARDS_PATH = "/api/v1/cards";
 
@@ -24,11 +26,11 @@ function normalizeExpensesByCategory(rawExpenses) {
 function normalizeCard(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
   const accountType = attributes.account_type ?? CARD_ACCOUNT_TYPE;
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     name: attributes.name ?? "",
     user_id: attributes.user_id ?? null,
     updated_at: attributes.updated_at ?? null,
@@ -43,10 +45,10 @@ function normalizeCard(item) {
 function normalizeInvoiceTransaction(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     title: attributes.title ?? "Pagamento de fatura",
     account_id: attributes.account_id ?? null,
     category_id: attributes.category_id ?? null,
@@ -57,30 +59,17 @@ function normalizeInvoiceTransaction(item) {
   };
 }
 
-function extractList(data) {
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  if (Array.isArray(data?.cards)) return data.cards;
-  return [];
-}
-
 function extractCard(data) {
-  if (!data) return null;
-  if (data.data && !Array.isArray(data.data)) return normalizeCard(data.data);
-  if (data.card) return normalizeCard(data.card);
-  return normalizeCard(data);
+  return normalizeResource(data, normalizeCard, "card");
 }
 
 function extractTransaction(data) {
-  if (!data) return null;
-  if (data.data && !Array.isArray(data.data)) return normalizeInvoiceTransaction(data.data);
-  if (data.transaction) return normalizeInvoiceTransaction(data.transaction);
-  return normalizeInvoiceTransaction(data);
+  return normalizeResource(data, normalizeInvoiceTransaction, "transaction");
 }
 
 export async function getCards() {
   const response = await api.get(CARDS_PATH);
-  return extractList(response.data).map(normalizeCard).filter(Boolean);
+  return extractList(response.data, "cards").map(normalizeCard).filter(Boolean);
 }
 
 export async function getCard(id) {
@@ -90,16 +79,19 @@ export async function getCard(id) {
 
 export async function createCard({ name }) {
   const response = await api.post(CARDS_PATH, { card: { name } });
+  invalidateReferenceData("cards");
   return extractCard(response.data);
 }
 
 export async function updateCard(id, { name }) {
   const response = await api.patch(`${CARDS_PATH}/${id}`, { card: { name } });
+  invalidateReferenceData("cards");
   return extractCard(response.data);
 }
 
 export async function deleteCard(id) {
   await api.delete(`${CARDS_PATH}/${id}`);
+  invalidateReferenceData("cards");
 }
 
 /**

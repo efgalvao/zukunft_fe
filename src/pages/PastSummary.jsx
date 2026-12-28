@@ -23,6 +23,7 @@ import {
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 import DonutChart from "../components/DonutChart";
+import { formatCurrency, formatSignedPercentage } from "../utils/format";
 
 const NOW = new Date();
 const CURRENT_MONTH = NOW.getMonth() + 1;
@@ -30,26 +31,6 @@ const CURRENT_YEAR = NOW.getFullYear();
 
 // Mantém o relatório do mês anterior acessível sem exigir digitação de ano.
 const YEAR_OPTIONS = Array.from({ length: 11 }, (_, index) => CURRENT_YEAR - index);
-
-function formatCurrency(value) {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(Number(value) || 0);
-}
-
-function formatPercentage(value) {
-  return `${(Number(value) || 0).toLocaleString("pt-BR", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}%`;
-}
-
-function formatSignedPercentage(value) {
-  const parsed = Number(value) || 0;
-  const sign = parsed > 0 ? "+" : "";
-  return `${sign}${formatPercentage(parsed)}`;
-}
 
 function sumTotals(list) {
   return (list ?? []).reduce((total, item) => total + (Number(item.total) || 0), 0);

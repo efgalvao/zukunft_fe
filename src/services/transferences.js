@@ -1,5 +1,6 @@
 // src/services/transferences.js
 import api from "./api";
+import { attributesOf, extractList, normalizeResource, resourceId } from "./normalizers";
 
 const TRANSFERENCES_PATH = "/api/v1/transferences";
 
@@ -10,10 +11,10 @@ const TRANSFERENCES_PATH = "/api/v1/transferences";
 function normalizeTransference(item) {
   if (!item || typeof item !== "object") return null;
 
-  const attributes = item.attributes ?? item;
+  const attributes = attributesOf(item);
 
   return {
-    id: item.id ?? attributes.id,
+    id: resourceId(item, attributes),
     sender_id: attributes.sender_id ?? null,
     receiver_id: attributes.receiver_id ?? null,
     user_id: attributes.user_id ?? null,
@@ -24,19 +25,8 @@ function normalizeTransference(item) {
   };
 }
 
-function extractList(data) {
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  if (Array.isArray(data?.transferences)) return data.transferences;
-  return [];
-}
-
 function extractTransference(data) {
-  if (!data) return null;
-  if (data.data && !Array.isArray(data.data)) return normalizeTransference(data.data);
-  if (Array.isArray(data.data)) return normalizeTransference(data.data[0]);
-  if (data.transference) return normalizeTransference(data.transference);
-  return normalizeTransference(data);
+  return normalizeResource(data, normalizeTransference, "transference");
 }
 
 /**
@@ -62,7 +52,10 @@ function compareDesc(a, b) {
 
 export async function getTransferences() {
   const response = await api.get(TRANSFERENCES_PATH);
-  return extractList(response.data).map(normalizeTransference).filter(Boolean).sort(compareDesc);
+  return extractList(response.data, "transferences")
+    .map(normalizeTransference)
+    .filter(Boolean)
+    .sort(compareDesc);
 }
 
 /**

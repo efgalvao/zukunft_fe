@@ -1,4 +1,6 @@
 import api from "./api";
+import { attributesOf, extractList, normalizeResource } from "./normalizers";
+import { invalidateReferenceData } from "./referenceCache";
 
 const CATEGORIES_PATH = "/api/v1/categories";
 
@@ -39,7 +41,7 @@ function toCategoryId(attributes, resource) {
 export function normalizeCategory(resource) {
   if (!resource || typeof resource !== "object") return null;
 
-  const attributes = resource.attributes ?? resource;
+  const attributes = attributesOf(resource);
 
   return {
     id: toCategoryId(attributes, resource),
@@ -48,18 +50,9 @@ export function normalizeCategory(resource) {
   };
 }
 
-function extractList(data) {
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.data)) return data.data;
-  if (Array.isArray(data?.categories)) return data.categories;
-  return [];
-}
-
 export async function getCategories() {
   const response = await api.get(CATEGORIES_PATH);
-  return extractList(response.data)
-    .map(normalizeCategory)
-    .filter(Boolean);
+  return extractList(response.data, "categories").map(normalizeCategory).filter(Boolean);
 }
 
 /** `POST /api/v1/categories` — `kind: ""`/`null` é gravado como `null` pelo backend. */
@@ -70,7 +63,8 @@ export async function createCategory(name, kind = "") {
       kind: normalizeCategoryKind(kind) ?? "",
     },
   });
-  return normalizeCategory(response.data);
+  invalidateReferenceData("categories");
+  return normalizeResource(response.data, normalizeCategory, "category");
 }
 
 /**
@@ -85,9 +79,11 @@ export async function updateCategory(id, { name, kind } = {}) {
   const response = await api.patch(`${CATEGORIES_PATH}/${id}`, {
     category: payload,
   });
-  return normalizeCategory(response.data);
+  invalidateReferenceData("categories");
+  return normalizeResource(response.data, normalizeCategory, "category");
 }
 
 export async function deleteCategory(id) {
   await api.delete(`${CATEGORIES_PATH}/${id}`);
+  invalidateReferenceData("categories");
 }
