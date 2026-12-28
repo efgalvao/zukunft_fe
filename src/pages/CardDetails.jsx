@@ -8,7 +8,7 @@ import {
   Wallet,
   CheckCircle2,
 } from "lucide-react";
-import { getCard, payInvoice, invoiceTotal } from "../services/cards";
+import { getCard, payInvoice, cardInvoiceTotal } from "../services/cards";
 import { getAccountsReference } from "../services/referenceData";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
@@ -35,7 +35,7 @@ export default function CardDetails() {
       const data = await getCard(id);
 
       // Sugere o valor da fatura atual apenas quando o campo ainda está vazio.
-      const total = invoiceTotal(data?.expenses_by_category);
+      const total = cardInvoiceTotal(data);
       if (total > 0) {
         setInvoice((prev) => (prev.amount === "" ? { ...prev, amount: total.toFixed(2) } : prev));
       }
@@ -79,7 +79,7 @@ export default function CardDetails() {
     return senders;
   }, []);
 
-  const { data: accounts } = useAsyncData(fetchAccounts, {
+  const { data: accounts, reload: loadAccounts } = useAsyncData(fetchAccounts, {
     initialData: [],
     fallbackMessage: "Erro ao carregar as contas disponíveis para pagamento.",
     onError: setAccountsError,
@@ -95,7 +95,7 @@ export default function CardDetails() {
 
   const displayError = error || accountsError || notFoundMessage;
 
-  const total = invoiceTotal(card?.expenses_by_category);
+  const total = cardInvoiceTotal(card);
 
   const updateInvoiceField = (field) => (e) => {
     const { value } = e.target;
@@ -123,7 +123,10 @@ export default function CardDetails() {
         )}.`
       );
       setInvoice((prev) => ({ ...prev, amount: "" }));
+      // `payInvoice` invalida `["cards", "accounts"]`: recarregar os dois mantém
+      // a fatura e o saldo da conta pagadora atualizados sem piscar a tela.
       await loadCard({ silent: true });
+      await loadAccounts({ silent: true });
     } catch (err) {
       const parsed = parseApiError(err, "Erro ao pagar a fatura. Tente novamente.");
 

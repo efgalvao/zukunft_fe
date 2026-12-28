@@ -29,7 +29,7 @@ function normalizeCard(item) {
   const attributes = attributesOf(item);
   const accountType = attributes.account_type ?? CARD_ACCOUNT_TYPE;
 
-  return {
+  const card = {
     id: resourceId(item, attributes),
     name: attributes.name ?? "",
     user_id: attributes.user_id ?? null,
@@ -40,6 +40,19 @@ function normalizeCard(item) {
     balance: attributes.balance ?? "0.00",
     expenses_by_category: normalizeExpensesByCategory(attributes.expenses_by_category),
   };
+
+  // Campos aditivos do contrato (`api-backend-changes.md` § 4.3) só entram
+  // quando o backend os entrega (`show`): a ausência da chave é o sinal de
+  // backend antigo → `cardInvoiceTotal` cai no fallback `invoiceTotal`.
+  if ("invoice_total" in attributes) {
+    card.invoice_total = attributes.invoice_total ?? null;
+  }
+
+  if ("expenses_count" in attributes) {
+    card.expenses_count = attributes.expenses_count ?? null;
+  }
+
+  return card;
 }
 
 function normalizeInvoiceTransaction(item) {
@@ -96,6 +109,7 @@ export async function deleteCard(id) {
 
 /**
  * Soma os totais de `expenses_by_category` (strings com 2 casas decimais).
+ * Fallback enquanto o backend não entrega `invoice_total` (§ 4.3).
  */
 export function invoiceTotal(expensesByCategory) {
   if (!expensesByCategory || typeof expensesByCategory !== "object") return 0;
@@ -104,6 +118,20 @@ export function invoiceTotal(expensesByCategory) {
     const amount = Number(value);
     return Number.isFinite(amount) ? total + amount : total;
   }, 0);
+}
+
+/**
+ * Total da fatura de um cartão: usa `invoice_total` do payload
+ * (`api-backend-changes.md` § 4.3) quando entregue; senão soma
+ * `expenses_by_category` no FE (mesmo resultado do backend).
+ */
+export function cardInvoiceTotal(card) {
+  if (card?.invoice_total != null) {
+    const value = Number(card.invoice_total);
+    if (Number.isFinite(value)) return value;
+  }
+
+  return invoiceTotal(card?.expenses_by_category);
 }
 
 /**
