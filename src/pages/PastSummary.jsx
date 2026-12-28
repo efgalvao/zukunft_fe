@@ -1,18 +1,21 @@
 import { useCallback, useState } from "react";
 import {
+  ArrowLeftRight,
   BarChart3,
-  Loader2,
-  Download,
-  TrendingUp,
-  TrendingDown,
-  Minus,
   CalendarDays,
-  PieChart,
   CheckCircle2,
-  RefreshCw,
-  Wallet,
   Coins,
   CreditCard,
+  Download,
+  Info,
+  Loader2,
+  Minus,
+  PieChart,
+  RefreshCw,
+  Table2,
+  TrendingDown,
+  TrendingUp,
+  Wallet,
 } from "lucide-react";
 import {
   MONTH_OPTIONS,
@@ -30,8 +33,41 @@ const NOW = new Date();
 const CURRENT_MONTH = NOW.getMonth() + 1;
 const CURRENT_YEAR = NOW.getFullYear();
 
-// Mantém o relatório do mês anterior acessível sem exigir digitação de ano.
-const YEAR_OPTIONS = Array.from({ length: 11 }, (_, index) => CURRENT_YEAR - index);
+// 12 anos cobrem o ano anterior do mês mais antigo selecionável (jan/ano-11),
+// usado como comparação default quando o período analisado é janeiro.
+const YEAR_OPTIONS = Array.from({ length: 12 }, (_, index) => CURRENT_YEAR - index);
+
+/** Mês anterior a `(month, year)`, virando o ano quando o mês é janeiro. */
+function previousPeriod(month, year) {
+  return month === 1 ? { month: 12, year: year - 1 } : { month: month - 1, year };
+}
+
+const INITIAL_COMPARE = previousPeriod(CURRENT_MONTH, CURRENT_YEAR);
+
+/** `true` quando a comparação ainda é o mês anterior automático de `(month, year)`. */
+function isAutoCompare(compareMonth, compareYear, month, year) {
+  const auto = previousPeriod(month, year);
+  return Number(compareMonth) === auto.month && Number(compareYear) === auto.year;
+}
+
+/**
+ * Indicadores do comparativo lado a lado (`comparison.variations`, § 9.3 do
+ * contrato). `invert`: em despesas, subir é negativo.
+ */
+const COMPARISON_METRICS = [
+  { key: "incomes", label: "Receitas" },
+  { key: "expenses", label: "Despesas (débito)", invert: true },
+  { key: "card_expenses", label: "Despesas em cartões", invert: true },
+  { key: "expenses_total", label: "Despesas totais (débito + cartão)", invert: true },
+  { key: "balance", label: "Saldo do mês" },
+  { key: "invested", label: "Aportado no mês" },
+  { key: "redeemed", label: "Resgatado" },
+  { key: "earnings", label: "Proventos" },
+  { key: "invoice_payments", label: "Fatura paga" },
+  { key: "investments", label: "Investimentos (patrimônio)" },
+  { key: "savings", label: "Poupança" },
+  { key: "total", label: "Total (patrimônio)" },
+];
 
 /**
  * Tom de cor de um valor monetário. Zero não é positivo: fica neutro para não
@@ -43,16 +79,43 @@ function toneClass(value) {
   return parsed > 0 ? "positive" : "negative";
 }
 
+/** `"123.45"` → `"+R$ 123,45"`; `"-50.00"` → `"-R$ 50,00"`; zero sem sinal. */
+function formatSignedCurrency(value) {
+  const parsed = toNumber(value);
+  const formatted = formatCurrency(Math.abs(parsed));
+  if (parsed > 0) return `+${formatted}`;
+  if (parsed < 0) return `-${formatted}`;
+  return formatted;
+}
+
+/** Percentual vindo da API (`"8.00"`, `"-12.50"`, `null`) → number ou `null`. */
+function parsePercentage(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** Tom do percentual; `null` (sem base) e zero ficam neutros. */
+function percentageTone(parsed, invert = false) {
+  if (parsed === null || parsed === 0) return "neutral";
+  return (parsed > 0) !== invert ? "positive" : "negative";
+}
+
 /**
  * Card de variação no padrão da Home (`kpi-delta`): o ícone segue o sinal bruto
  * e o tom de cor respeita `invert` — em despesas, subir é negativo.
+ *
+ * Com `entry` (`comparison.variations`, § 9.3) mostra também analisado ×
+ * comparado e a diferença; sem `entry` cai no `value` legado (4 variações).
  */
-function VariationItem({ label, value, invert = false }) {
-  const parsed = value === null || value === undefined ? null : Number(value);
-  const hasValue = parsed !== null && Number.isFinite(parsed);
-  const tone =
-    !hasValue || parsed === 0 ? "neutral" : (parsed > 0) !== invert ? "positive" : "negative";
-  const Icon = !hasValue || parsed === 0 ? Minus : parsed > 0 ? TrendingUp : TrendingDown;
+function VariationItem({ label, entry = null, value = null, compareLabel, invert = false }) {
+  const percentage = parsePercentage(entry ? entry.percentage : value);
+  const hasValue = percentage !== null;
+  const tone = percentageTone(percentage, invert);
+  const Icon = !hasValue || percentage === 0 ? Minus : percentage > 0 ? TrendingUp : TrendingDown;
+  const current = entry?.current ?? null;
+  const previous = entry?.previous ?? null;
+  const difference = entry?.difference ?? null;
 
   return (
     <article className="variation-card">
@@ -62,21 +125,93 @@ function VariationItem({ label, value, invert = false }) {
       </span>
       <span className={`variation-value ${tone}`}>
         {hasValue ? (
-          formatSignedPercentage(parsed)
+          formatSignedPercentage(percentage)
         ) : (
           <span>Sem base de comparação</span>
         )}
       </span>
+      {entry && (current !== null || previous !== null) ? (
+        <span className="row-meta">
+          {current !== null ? formatCurrency(current) : "—"}
+          {" × "}
+          {previous !== null ? formatCurrency(previous) : "—"}
+          {difference !== null ? ` · ${formatSignedCurrency(difference)}` : ""}
+        </span>
+      ) : null}
       <span className="row-meta">
-        {hasValue ? "vs. mês anterior" : "Nenhum período anterior para comparar"}
+        {hasValue ? `vs. ${compareLabel}` : `Sem dados em ${compareLabel}`}
       </span>
     </article>
+  );
+}
+
+/** Linha do comparativo de indicadores (`comparison.variations`). */
+function ComparisonRow({ label, entry, invert = false }) {
+  const percentage = parsePercentage(entry?.percentage);
+  const tone = percentageTone(percentage, invert);
+  const current = entry?.current ?? null;
+  const previous = entry?.previous ?? null;
+  const difference = entry?.difference ?? null;
+
+  return (
+    <tr>
+      <td>{label}</td>
+      <td className="numeric">{current === null ? "—" : formatCurrency(current)}</td>
+      <td className="numeric">{previous === null ? "—" : formatCurrency(previous)}</td>
+      <td className={`numeric ${difference === null ? "" : toneClass(difference)}`}>
+        {difference === null ? "—" : formatSignedCurrency(difference)}
+      </td>
+      <td className={`numeric ${tone}`}>
+        {percentage === null ? "Sem base" : formatSignedPercentage(percentage)}
+      </td>
+    </tr>
+  );
+}
+
+/** Tabela de `category_comparison`/`group_comparison` (união dos dois períodos). */
+function ShareComparisonTable({ rows, currentLabel, previousLabel }) {
+  return (
+    <div className="comparison-scroll">
+      <table className="comparison-table">
+        <thead>
+          <tr>
+            <th>Nome</th>
+            <th className="numeric">{currentLabel}</th>
+            <th className="numeric">{previousLabel}</th>
+            <th className="numeric">Diferença</th>
+            <th className="numeric">Variação</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const percentage = parsePercentage(row.percentage);
+            const difference = row.difference;
+
+            return (
+              <tr key={row.name}>
+                <td>{row.name}</td>
+                <td className="numeric">{formatCurrency(row.current)}</td>
+                <td className="numeric">{formatCurrency(row.previous)}</td>
+                <td className={`numeric ${difference === null ? "" : toneClass(difference)}`}>
+                  {difference === null ? "—" : formatSignedCurrency(difference)}
+                </td>
+                <td className={`numeric ${percentageTone(percentage)}`}>
+                  {percentage === null ? "Sem base" : formatSignedPercentage(percentage)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
 export default function PastSummary() {
   const [month, setMonth] = useState(CURRENT_MONTH);
   const [year, setYear] = useState(CURRENT_YEAR);
+  const [compareMonth, setCompareMonth] = useState(INITIAL_COMPARE.month);
+  const [compareYear, setCompareYear] = useState(INITIAL_COMPARE.year);
   const [error, setError] = useState(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(null);
@@ -84,27 +219,54 @@ export default function PastSummary() {
 
   const handleApiError = useApiErrorHandler(setError);
 
+  const samePeriod =
+    Number(compareMonth) === Number(month) && Number(compareYear) === Number(year);
+
   const fetchSummary = useCallback(async () => {
     setError(null);
-    return getPastSummary({ month, year });
-  }, [month, year]);
+    // O backend não tem regra para período analisado igual ao comparado; a tela
+    // mostra o aviso inline e evita a requisição.
+    if (samePeriod) return null;
+    return getPastSummary({ month, year, compareMonth, compareYear });
+  }, [month, year, compareMonth, compareYear, samePeriod]);
 
   const {
     data: summaryData,
     loading,
     reload: loadSummary,
   } = useAsyncData(fetchSummary, {
-    deps: [month, year],
+    deps: [month, year, compareMonth, compareYear],
     initialData: null,
     fallbackMessage: "Erro ao carregar o resumo do período. Tente novamente.",
     onError: setError,
   });
 
-  // Em erro (ex.: 422 "Período inválido") escondemos o conteúdo anterior para
-  // não exibir dados de outro período junto com a mensagem de erro.
-  const data = error ? null : summaryData;
+  // Em erro (ex.: 422 "Período inválido") ou com os dois períodos iguais
+  // escondemos o conteúdo anterior para não exibir dados de outro período.
+  const data = error || samePeriod ? null : summaryData;
 
+  // Período do PDF (sempre o analisado) e texto usado no loading/erro.
   const periodText = `${monthLabel(month)} de ${year}`;
+
+  // Enquanto a comparação for o mês anterior automático, ela acompanha o
+  // período analisado; uma escolha manual do usuário é preservada.
+  const handleMonthChange = (nextMonth) => {
+    if (isAutoCompare(compareMonth, compareYear, month, year)) {
+      const nextCompare = previousPeriod(nextMonth, year);
+      setCompareMonth(nextCompare.month);
+      setCompareYear(nextCompare.year);
+    }
+    setMonth(nextMonth);
+  };
+
+  const handleYearChange = (nextYear) => {
+    if (isAutoCompare(compareMonth, compareYear, month, year)) {
+      const nextCompare = previousPeriod(month, nextYear);
+      setCompareMonth(nextCompare.month);
+      setCompareYear(nextCompare.year);
+    }
+    setYear(nextYear);
+  };
 
   const handleDownload = async () => {
     setDownloading(true);
@@ -133,17 +295,56 @@ export default function PastSummary() {
   };
 
   const report = data?.summary ?? null;
-  // "Despesas" aqui = débito + cartão, mesma composição do bloco por grupo
-  // (que agora também soma aportes). `expenses_variation` continua só de débito.
-  const expensesTotal = report
+  const comparison = data?.comparison ?? null;
+  const comparisonSummary = comparison?.summary ?? null;
+
+  // Rótulos saem de `period`/`comparison.period` da API (inclui o default de
+  // comparação resolvido no backend), com fallback para a seleção da tela.
+  const analyzedPeriod = data?.period ?? { month, year };
+  const analysisText = `${monthLabel(analyzedPeriod.month ?? month)} de ${
+    analyzedPeriod.year ?? year
+  }`;
+  const comparisonPeriod = comparison?.period ?? { month: compareMonth, year: compareYear };
+  const comparisonText = `${monthLabel(comparisonPeriod.month ?? compareMonth)} de ${
+    comparisonPeriod.year ?? compareYear
+  }`;
+  // Cabeçalhos das tabelas: `MM/AA` da API ou derivado da seleção.
+  const analysisShort =
+    analyzedPeriod.label ||
+    `${String(analyzedPeriod.month ?? month).padStart(2, "0")}/${analyzedPeriod.year ?? year}`;
+  const comparisonShort =
+    comparisonPeriod.label ||
+    `${String(comparisonPeriod.month ?? compareMonth).padStart(2, "0")}/${
+      comparisonPeriod.year ?? compareYear
+    }`;
+
+  // "Despesas" aqui = débito + cartão (`expenses_total`, § 9.3), com fallback de
+  // soma local para APIs sem o campo. `expenses_variation` continua só débito.
+  const fallbackExpensesTotal = report
     ? (Number(report.expenses) || 0) + (Number(report.card_expenses) || 0)
     : 0;
+  const expensesTotal = data?.expenses_total ?? fallbackExpensesTotal;
   const categoryData = data?.category_data ?? [];
   const groupData = data?.group_data ?? [];
-  const hasContent = Boolean(report);
   // `totals` vem do backend (§ 9.3): denominadores já calculados, sem soma no FE.
   const categoryTotal = toNumber(data?.totals?.categories);
   const groupTotal = toNumber(data?.totals?.groups_with_invested);
+
+  const variations = comparison?.variations ?? {};
+  const categoryComparison = comparison?.category_comparison ?? [];
+  const groupComparison = comparison?.group_comparison ?? [];
+
+  const hasReport = Boolean(report);
+  const hasBreakdown = categoryData.length > 0 || groupData.length > 0;
+  const hasComparison = Boolean(comparison);
+  const hasContent = hasReport || hasBreakdown || hasComparison;
+
+  // Com `comparison` a variação do cartão vem do bloco novo; sem ele mantemos o
+  // campo legado e o rótulo fixo "mês anterior".
+  const cardUsagePercentage = parsePercentage(
+    comparison ? variations.card_expenses?.percentage : data?.card_expenses_variation
+  );
+  const cardUsageLabel = comparison ? comparisonText : "mês anterior";
 
   return (
     <div className="page-container">
@@ -154,7 +355,7 @@ export default function PastSummary() {
           </div>
           <div>
             <h1>Resumo Mensal</h1>
-            <p>Consolidado detalhado de um mês já fechado.</p>
+            <p>Compare o consolidado de dois meses distintos.</p>
           </div>
         </div>
       </header>
@@ -163,12 +364,12 @@ export default function PastSummary() {
         <label className="field" htmlFor="past-summary-month">
           <span>
             <CalendarDays size={16} />
-            <span>Mês</span>
+            <span>Mês analisado</span>
           </span>
           <select
             id="past-summary-month"
             value={month}
-            onChange={(event) => setMonth(Number(event.target.value))}
+            onChange={(event) => handleMonthChange(Number(event.target.value))}
             disabled={loading}
           >
             {MONTH_OPTIONS.map((option) => (
@@ -182,16 +383,62 @@ export default function PastSummary() {
         <label className="field" htmlFor="past-summary-year">
           <span>
             <CalendarDays size={16} />
-            <span>Ano</span>
+            <span>Ano analisado</span>
           </span>
           <select
             id="past-summary-year"
             value={year}
-            onChange={(event) => setYear(Number(event.target.value))}
+            onChange={(event) => handleYearChange(Number(event.target.value))}
             disabled={loading}
           >
             {YEAR_OPTIONS.map((option) => (
               <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="field" htmlFor="past-summary-compare-month">
+          <span>
+            <ArrowLeftRight size={16} />
+            <span>Mês de comparação</span>
+          </span>
+          <select
+            id="past-summary-compare-month"
+            value={compareMonth}
+            onChange={(event) => setCompareMonth(Number(event.target.value))}
+            disabled={loading}
+          >
+            {MONTH_OPTIONS.map((option) => (
+              <option
+                key={option.value}
+                value={option.value}
+                disabled={compareYear === year && option.value === month}
+              >
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="field" htmlFor="past-summary-compare-year">
+          <span>
+            <ArrowLeftRight size={16} />
+            <span>Ano de comparação</span>
+          </span>
+          <select
+            id="past-summary-compare-year"
+            value={compareYear}
+            onChange={(event) => setCompareYear(Number(event.target.value))}
+            disabled={loading}
+          >
+            {YEAR_OPTIONS.map((option) => (
+              <option
+                key={option}
+                value={option}
+                disabled={option === year && compareMonth === month}
+              >
                 {option}
               </option>
             ))}
@@ -247,6 +494,12 @@ export default function PastSummary() {
         </div>
       ) : null}
 
+      {samePeriod ? (
+        <div className="error-message">
+          <span>Escolha um período de comparação diferente do período analisado.</span>
+        </div>
+      ) : null}
+
       {loading && !data ? (
         <div className="center-container">
           <Loader2 className="animate-spin" size={48} />
@@ -254,7 +507,7 @@ export default function PastSummary() {
         </div>
       ) : null}
 
-      {!loading && !hasContent && !error ? (
+      {!loading && !hasContent && !error && !samePeriod ? (
         <div className="empty-state">
           <div className="empty-icon">
             <BarChart3 size={48} />
@@ -271,9 +524,20 @@ export default function PastSummary() {
         <>
           <h2 className="section-heading">
             <Wallet size={18} />
-            <span>Mês fechado · {periodText}</span>
+            <span>Mês fechado · {analysisText}</span>
           </h2>
 
+          {!hasReport ? (
+            <div className="info-message">
+              <Info size={18} />
+              <span>
+                Sem relatório consolidado em {analysisText}. Exibindo o detalhamento e a
+                comparação a partir das transações do período.
+              </span>
+            </div>
+          ) : null}
+
+          {hasReport ? (
           <section className="summary-cards">
             <article className="summary-card">
               <span className="summary-label">
@@ -331,34 +595,127 @@ export default function PastSummary() {
               </span>
               <span className="summary-value">{formatCurrency(report.card_expenses)}</span>
               <span className="row-meta">
-                {data.card_expenses_variation === null ||
-                  data.card_expenses_variation === undefined
+                {cardUsagePercentage === null
                   ? "Sem base de comparação"
-                  : `Variação vs. mês anterior ${formatSignedPercentage(
-                    data.card_expenses_variation
-                  )}`}
+                  : `Variação vs. ${cardUsageLabel} ${formatSignedPercentage(
+                      cardUsagePercentage
+                    )}`}
               </span>
               <span className="row-meta">
                 Fatura paga {formatCurrency(report.invoice_payments)}
               </span>
             </article>
           </section>
+          ) : null}
 
-          <h2 className="section-heading">
-            <TrendingUp size={18} />
-            <span>Variação vs. mês anterior</span>
-          </h2>
+          {hasComparison ? (
+            <>
+              <h2 className="section-heading">
+                <ArrowLeftRight size={18} />
+                <span>Variação vs. {comparisonText}</span>
+              </h2>
 
-          <section className="variations">
-            <VariationItem label="Receitas" value={data.incomes_variation} />
-            <VariationItem label="Despesas (débito)" value={data.expenses_variation} invert />
-            <VariationItem
-              label="Despesas em cartões"
-              value={data.card_expenses_variation}
-              invert
-            />
-            <VariationItem label="Investimentos" value={data.invested_variation} />
-          </section>
+              {!comparisonSummary ? (
+                <p className="comparison-note">
+                  <Info size={14} />
+                  <span>
+                    Sem relatório consolidado em {comparisonText}: indicadores do mês comparado
+                    ficam sem base de comparação.
+                  </span>
+                </p>
+              ) : null}
+
+              <section className="variations">
+                <VariationItem
+                  label="Receitas"
+                  entry={variations.incomes}
+                  compareLabel={comparisonText}
+                />
+                <VariationItem
+                  label="Despesas (débito)"
+                  entry={variations.expenses}
+                  compareLabel={comparisonText}
+                  invert
+                />
+                <VariationItem
+                  label="Despesas em cartões"
+                  entry={variations.card_expenses}
+                  compareLabel={comparisonText}
+                  invert
+                />
+                <VariationItem
+                  label="Investimentos"
+                  entry={variations.investments}
+                  compareLabel={comparisonText}
+                />
+              </section>
+
+              <h2 className="section-heading">
+                <Table2 size={18} />
+                <span>
+                  Comparativo · {analysisText} × {comparisonText}
+                </span>
+              </h2>
+
+              <section className="panel comparison-panel">
+                <div className="comparison-scroll">
+                  <table className="comparison-table">
+                    <thead>
+                      <tr>
+                        <th>Indicador</th>
+                        <th className="numeric">{analysisShort}</th>
+                        <th className="numeric">{comparisonShort}</th>
+                        <th className="numeric">Diferença</th>
+                        <th className="numeric">Variação</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {COMPARISON_METRICS.map((metric) => (
+                        <ComparisonRow
+                          key={metric.key}
+                          label={metric.label}
+                          entry={variations[metric.key]}
+                          invert={metric.invert}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </>
+          ) : (
+            <>
+              <h2 className="section-heading">
+                <TrendingUp size={18} />
+                <span>Variação vs. mês anterior</span>
+              </h2>
+
+              <section className="variations">
+                <VariationItem
+                  label="Receitas"
+                  value={data.incomes_variation}
+                  compareLabel="mês anterior"
+                />
+                <VariationItem
+                  label="Despesas (débito)"
+                  value={data.expenses_variation}
+                  compareLabel="mês anterior"
+                  invert
+                />
+                <VariationItem
+                  label="Despesas em cartões"
+                  value={data.card_expenses_variation}
+                  compareLabel="mês anterior"
+                  invert
+                />
+                <VariationItem
+                  label="Investimentos"
+                  value={data.invested_variation}
+                  compareLabel="mês anterior"
+                />
+              </section>
+            </>
+          )}
 
           <h2 className="section-heading">
             <PieChart size={18} />
@@ -407,6 +764,51 @@ export default function PastSummary() {
               />
             </section>
           </div>
+
+          {hasComparison && (categoryComparison.length > 0 || groupComparison.length > 0) ? (
+            <>
+              <h2 className="section-heading">
+                <ArrowLeftRight size={18} />
+                <span>Comparação por categoria e grupo</span>
+              </h2>
+
+              <div className="panels-grid">
+                {categoryComparison.length > 0 ? (
+                  <section className="panel">
+                    <h2>
+                      <PieChart size={20} />
+                      <span>Por categoria</span>
+                    </h2>
+                    <p className="panel-subtitle">
+                      {analysisText} × {comparisonText}
+                    </p>
+                    <ShareComparisonTable
+                      rows={categoryComparison}
+                      currentLabel={analysisShort}
+                      previousLabel={comparisonShort}
+                    />
+                  </section>
+                ) : null}
+
+                {groupComparison.length > 0 ? (
+                  <section className="panel">
+                    <h2>
+                      <BarChart3 size={20} />
+                      <span>Por grupo</span>
+                    </h2>
+                    <p className="panel-subtitle">
+                      {analysisText} × {comparisonText}
+                    </p>
+                    <ShareComparisonTable
+                      rows={groupComparison}
+                      currentLabel={analysisShort}
+                      previousLabel={comparisonShort}
+                    />
+                  </section>
+                ) : null}
+              </div>
+            </>
+          ) : null}
         </>
       ) : null}
 
@@ -669,6 +1071,90 @@ const pageStyles = `
     color: var(--text);
     font-size: 14px;
     font-weight: 500;
+  }
+
+  .info-message {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background-color: var(--accent-bg);
+    color: var(--text-h);
+    padding: 14px 16px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    text-align: left;
+    font-size: 14px;
+  }
+
+  .info-message svg {
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .comparison-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: -8px 0 16px 0;
+    font-size: 13px;
+    color: var(--text);
+    text-align: left;
+  }
+
+  .comparison-note svg {
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .comparison-scroll {
+    overflow-x: auto;
+  }
+
+  .comparison-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    text-align: left;
+  }
+
+  .comparison-table th {
+    padding: 0 12px 10px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--text);
+    white-space: nowrap;
+  }
+
+  .comparison-table td {
+    padding: 10px 12px 10px 0;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-h);
+    white-space: nowrap;
+  }
+
+  .comparison-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+
+  .comparison-table th:last-child,
+  .comparison-table td:last-child {
+    padding-right: 0;
+  }
+
+  .comparison-table .numeric {
+    text-align: right;
+    font-family: var(--mono);
+  }
+
+  .comparison-table td.positive {
+    color: #22c55e;
+  }
+
+  .comparison-table td.negative {
+    color: #ef4444;
   }
 
   .panels-grid {

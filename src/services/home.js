@@ -49,6 +49,29 @@ function periodParams({ month, year } = {}) {
   return params;
 }
 
+/**
+ * `compare_month`/`compare_year` são opcionais, mas precisam ir em par (o
+ * backend responde `422` se apenas um deles for enviado). Só montamos o par
+ * quando mês e ano são válidos; sem ele a API compara com o mês anterior.
+ */
+function comparisonParams({ month, year } = {}) {
+  const params = periodParams({ month, year });
+  if (params.month === undefined || params.year === undefined) return {};
+
+  return { compare_month: params.month, compare_year: params.year };
+}
+
+/** Período `{ month, year, label }` (`label` no formato `MM/AA`). */
+function normalizePeriod(period) {
+  if (!period || typeof period !== "object") return null;
+
+  return {
+    month: period.month ?? null,
+    year: period.year ?? null,
+    label: period.label ?? "",
+  };
+}
+
 function normalizeReport(resource) {
   if (!resource || typeof resource !== "object") return null;
 
@@ -170,6 +193,68 @@ function sharesWithChartFallback(list, chart) {
   return normalizeTotalsHash(chart).map((entry) => ({ ...entry, percentage: null }));
 }
 
+/**
+ * `{ current, previous, difference, percentage }` (§ 9.3). `null` preserva a
+ * ausência de um dos lados ou de base positiva para o percentual.
+ */
+function normalizeVariationEntry(entry) {
+  if (!entry || typeof entry !== "object") return null;
+
+  return {
+    current: entry.current ?? null,
+    previous: entry.previous ?? null,
+    difference: entry.difference ?? null,
+    percentage: entry.percentage ?? null,
+  };
+}
+
+/** `comparison.variations`: indicador → `{ current, previous, difference, percentage }`. */
+function normalizeVariations(source) {
+  if (!source || typeof source !== "object") return {};
+
+  return Object.fromEntries(
+    Object.entries(source).map(([key, entry]) => [key, normalizeVariationEntry(entry)])
+  );
+}
+
+/** `category_comparison`/`group_comparison`: `[{ name, current, previous, difference, percentage }]`. */
+function normalizeShareComparison(list) {
+  return toArray(list).map((row) => ({
+    name: row?.name ?? "—",
+    current: row?.current ?? "0.00",
+    previous: row?.previous ?? "0.00",
+    difference: row?.difference ?? null,
+    percentage:
+      row?.percentage === null || row?.percentage === undefined ? null : row.percentage,
+  }));
+}
+
+/**
+ * Bloco `comparison` (§ 9.3): breakdown completo do período de comparação
+ * (default: mês anterior ao analisado) + variações e comparativos por
+ * categoria/grupo. Retorna `null` quando a API ainda não envia o bloco, para a
+ * tela cair no fallback legado das 4 variações.
+ */
+function normalizeComparison(source) {
+  if (!source || typeof source !== "object") return null;
+
+  return {
+    period: normalizePeriod(source.period),
+    summary: normalizeReport(source.summary),
+    expenses_total: source.expenses_total ?? null,
+    category_data: sharesWithChartFallback(source.category_data, source.charts?.categories),
+    group_data: sharesWithChartFallback(source.group_data, source.charts?.groups),
+    totals: normalizePeriodTotals(source.totals),
+    charts: {
+      categories: source.charts?.categories ?? {},
+      groups: source.charts?.groups ?? {},
+    },
+    variations: normalizeVariations(source.variations),
+    category_comparison: normalizeShareComparison(source.category_comparison),
+    group_comparison: normalizeShareComparison(source.group_comparison),
+  };
+}
+
 function normalizeAccountEntry(item) {
   return {
     id: item?.id ?? null,
@@ -267,35 +352,35 @@ function normalizeSummary(source) {
 export async function getHome() {
   const response = await api.get(HOME_PATH);
   const data = extractResource(response.data) ?? {};
-  const period = data.current_period ?? null;
 
   return {
     user: data.user ?? null,
-    current_period: period
-      ? {
-          month: period.month ?? null,
-          year: period.year ?? null,
-          label: period.label ?? "",
-        }
-      : null,
+    current_period: normalizePeriod(data.current_period),
     summary: normalizeSummary(data.summary),
   };
 }
 
 /**
- * `GET /api/v1/past_summary` — resumo detalhado do período informado.
- * Variações chegam como `null` quando não existe base de comparação.
+ * `GET /api/v1/past_summary` — resumo detalhado do período analisado
+ * (`month`/`year`) comparado com `compareMonth`/`compareYear` (default da API:
+ * mês anterior ao analisado). Variações e `comparison.variations` chegam como
+ * `null` quando não existe base de comparação.
  */
-export async function getPastSummary({ month, year } = {}) {
+export async function getPastSummary({ month, year, compareMonth, compareYear } = {}) {
   const response = await api.get(PAST_SUMMARY_PATH, {
-    params: periodParams({ month, year }),
+    params: {
+      ...periodParams({ month, year }),
+      ...comparisonParams({ month: compareMonth, year: compareYear }),
+    },
   });
   const data = extractResource(response.data) ?? {};
   const categoryData = sharesWithChartFallback(data.category_data, data.charts?.categories);
   const groupData = sharesWithChartFallback(data.group_data, data.charts?.groups);
 
   return {
+    period: normalizePeriod(data.period),
     summary: normalizeReport(data.summary),
+    expenses_total: data.expenses_total ?? null,
     expenses_variation: data.expenses_variation ?? null,
     card_expenses_variation: data.card_expenses_variation ?? null,
     incomes_variation: data.incomes_variation ?? null,
@@ -307,6 +392,7 @@ export async function getPastSummary({ month, year } = {}) {
       categories: data.charts?.categories ?? {},
       groups: data.charts?.groups ?? {},
     },
+    comparison: normalizeComparison(data.comparison),
   };
 }
 
