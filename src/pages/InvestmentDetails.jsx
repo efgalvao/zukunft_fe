@@ -29,7 +29,6 @@ import {
   investmentKindLabel,
   investmentBucketLabel,
   investmentTypeLabel,
-  assetClassLabel,
   negotiationKindLabel,
 } from "../services/investments";
 import { getAccountsReference } from "../services/referenceData";
@@ -483,8 +482,6 @@ export default function InvestmentDetails() {
   const isFixedTotalRecord =
     fixedInvestment && (activeTab === "negotiations" || activeTab === "positions");
   const fields = subFormFields(activeTab, investment);
-  const accountName =
-    accounts.find((account) => String(account.id) === String(investment.account_id))?.name ?? "—";
 
   const summaryItems = [
     { label: "Valor investido", value: formatCurrency(investment.invested_amount) },

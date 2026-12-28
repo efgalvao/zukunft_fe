@@ -2,10 +2,19 @@
 import api from "./api";
 import { toMoneyString } from "./financings";
 import { TRANSACTION_GROUP_OPTIONS } from "./transactions";
-import { attributesOf, extractList, normalizeResource, resourceId } from "./normalizers";
+import {
+  attributesOf,
+  extractList,
+  extractResource,
+  normalizeResource,
+  resourceId,
+  toArray,
+} from "./normalizers";
 import { invalidateReferenceData } from "./referenceCache";
 
 const INVESTMENTS_PATH = "/api/v1/investments";
+// Endpoint agregado novo (§ 7.1b): responde JSON plano `{ data: {...} }`.
+const INVESTMENTS_SUMMARY_PATH = "/api/v1/investments/summary";
 
 function subResourcePath(investmentId, resource) {
   return `${INVESTMENTS_PATH}/${investmentId}/${resource}`;
@@ -288,6 +297,47 @@ export async function getInvestments() {
   return extractList(response.data, "investments").map(normalizeInvestment).filter(Boolean);
 }
 
+function normalizeAllocationEntry(item) {
+  if (!item || typeof item !== "object") return null;
+
+  return {
+    kind: item.kind ?? null,
+    kind_human: item.kind_human ?? item.kind ?? "—",
+    balance: item.balance ?? "0.00",
+    percentage: item.percentage ?? "0.00",
+  };
+}
+
+/**
+ * `GET /api/v1/investments/summary` (§ 7.1b) — JSON plano `{ data: {...} }`,
+ * com a mesma base da listagem (investimentos liquidados ficam fora).
+ */
+function normalizeInvestmentsSummary(data) {
+  const source = data ?? {};
+  const totals = source.totals ?? {};
+  const count = Number(source.count ?? 0);
+
+  return {
+    count: Number.isFinite(count) ? count : 0,
+    totals: {
+      invested_amount: totals.invested_amount ?? "0.00",
+      current_amount: totals.current_amount ?? "0.00",
+      balance: totals.balance ?? "0.00",
+      earnings_percentage: totals.earnings_percentage ?? "0.00",
+    },
+    allocation: toArray(source.allocation).map(normalizeAllocationEntry).filter(Boolean),
+  };
+}
+
+/**
+ * Totais e alocação da carteira em 1 request (sem depender da listagem).
+ * Enquanto o endpoint não existir, a tela soma `getInvestments()` como fallback.
+ */
+export async function getInvestmentsSummary() {
+  const response = await api.get(INVESTMENTS_SUMMARY_PATH);
+  return normalizeInvestmentsSummary(extractResource(response.data));
+}
+
 export async function getInvestment(id) {
   const response = await api.get(`${INVESTMENTS_PATH}/${id}`);
   return extractInvestment(response.data);
@@ -329,22 +379,12 @@ export async function liquidateInvestment(id) {
   return extractInvestment(response.data);
 }
 
-export async function getNegotiations(investmentId) {
-  const response = await api.get(subResourcePath(investmentId, "negotiations"));
-  return extractList(response.data, "negotiations").map(normalizeNegotiation).filter(Boolean);
-}
-
 export async function createNegotiation(investmentId, payload) {
   const response = await api.post(subResourcePath(investmentId, "negotiations"), {
     negotiation: buildNegotiationPayload(payload),
   });
   invalidateReferenceData("accounts");
   return extractRecord(response.data, "negotiation", normalizeNegotiation);
-}
-
-export async function getPositions(investmentId) {
-  const response = await api.get(subResourcePath(investmentId, "positions"));
-  return extractList(response.data, "positions").map(normalizePosition).filter(Boolean);
 }
 
 export async function createPosition(investmentId, payload) {
@@ -355,24 +395,12 @@ export async function createPosition(investmentId, payload) {
   return extractRecord(response.data, "position", normalizePosition);
 }
 
-export async function getDividends(investmentId) {
-  const response = await api.get(subResourcePath(investmentId, "dividends"));
-  return extractList(response.data, "dividends").map(normalizeDividend).filter(Boolean);
-}
-
 export async function createDividend(investmentId, payload) {
   const response = await api.post(subResourcePath(investmentId, "dividends"), {
     dividend: buildDividendPayload(payload),
   });
   invalidateReferenceData("accounts");
   return extractRecord(response.data, "dividend", normalizeDividend);
-}
-
-export async function getInterestOnEquities(investmentId) {
-  const response = await api.get(subResourcePath(investmentId, "interest_on_equities"));
-  return extractList(response.data, "interest_on_equities")
-    .map(normalizeInterestOnEquity)
-    .filter(Boolean);
 }
 
 export async function createInterestOnEquity(investmentId, payload) {

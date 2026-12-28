@@ -3,20 +3,71 @@ import { useNavigate } from "react-router-dom";
 import { TrendingUp, Loader2, Plus, X, Target, CheckCircle2, Eye } from "lucide-react";
 import {
   getInvestments,
+  getInvestmentsSummary,
   investmentKindLabel,
   investmentBucketLabel,
   investmentTypeLabel,
-  assetClassLabel,
 } from "../services/investments";
 import { getAccountsReference } from "../services/referenceData";
+import { parseApiError } from "../utils/apiErrors";
 import { useAsyncData } from "../hooks/useAsyncData";
 import InvestmentForm from "../components/InvestmentForm";
-import { formatCurrency, formatShares } from "../utils/format";
+import { formatCurrency, formatPercentage, formatShares, toNumber } from "../utils/format";
 
 function sortAccountsByName(accounts) {
   return [...accounts].sort((a, b) =>
     String(a.name).localeCompare(String(b.name), "pt-BR")
   );
+}
+
+// Mantém as barras de alocação dentro do track quando a API devolve percentuais fora de 0–100.
+function clampPercentage(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.min(100, Math.max(0, parsed));
+}
+
+/**
+ * Fallback do resumo quando `GET /api/v1/investments/summary` (§ 7.1b) não está
+ * disponível: mesmas somas e percentuais do backend, calculados sobre a listagem.
+ */
+function summarizeInvestments(investments) {
+  const totals = investments.reduce(
+    (acc, investment) => ({
+      invested: acc.invested + toNumber(investment.invested_amount),
+      current: acc.current + toNumber(investment.current_amount),
+    }),
+    { invested: 0, current: 0 }
+  );
+
+  const balance = totals.current - totals.invested;
+  const byKind = new Map();
+
+  investments.forEach((investment) => {
+    const kind = investment.kind ?? "";
+    byKind.set(kind, (byKind.get(kind) ?? 0) + toNumber(investment.current_amount));
+  });
+
+  const allocation = [...byKind.entries()]
+    .map(([kind, kindBalance]) => ({
+      kind: kind || null,
+      kind_human: kind ? investmentKindLabel(kind) : "—",
+      balance: kindBalance,
+      percentage: totals.current > 0 ? (kindBalance / totals.current) * 100 : 0,
+    }))
+    .filter((entry) => entry.balance > 0)
+    .sort((a, b) => b.balance - a.balance);
+
+  return {
+    count: investments.length,
+    totals: {
+      invested_amount: totals.invested,
+      current_amount: totals.current,
+      balance,
+      earnings_percentage: totals.invested > 0 ? (balance / totals.invested) * 100 : 0,
+    },
+    allocation,
+  };
 }
 
 export default function Investments() {
@@ -51,6 +102,27 @@ export default function Investments() {
     onError: setAccountsError,
   });
 
+  /**
+   * Resumo da carteira (§ 7.1b, JSON plano). É complementar: se o endpoint não
+   * existir/falhar, a tela soma a listagem (`summarizeInvestments`). Só o `401`
+   * sobe para o `useAsyncData`, que encerra a sessão pelo `useApiErrorHandler`.
+   */
+  const fetchSummary = useCallback(async () => {
+    try {
+      return await getInvestmentsSummary();
+    } catch (err) {
+      if (parseApiError(err).unauthorized) throw err;
+      return null;
+    }
+  }, []);
+
+  const {
+    data: summary,
+    reload: loadSummary,
+  } = useAsyncData(fetchSummary, {
+    fallbackMessage: "Erro ao carregar o resumo dos investimentos.",
+  });
+
   const displayError = error || accountsError;
 
   const handleCreateSuccess = async (created) => {
@@ -61,6 +133,9 @@ export default function Investments() {
     } else {
       await loadInvestments({ silent: true });
     }
+
+    // O novo investimento muda totais/alocação; sem o endpoint, o fallback local já cobre.
+    if (summary) await loadSummary({ silent: true });
 
     setSuccess(`Investimento "${created?.name || "novo"}" criado com sucesso.`);
     setIsCreating(false);
@@ -74,6 +149,16 @@ export default function Investments() {
       </div>
     );
   }
+
+  // `summary` (backend) é a fonte principal; sem ele, soma a listagem como antes.
+  const portfolio = summary ?? summarizeInvestments(investments);
+  const showSummary = investments.length > 0;
+  const summaryItems = [
+    { label: "Valor investido", value: formatCurrency(portfolio.totals.invested_amount) },
+    { label: "Valor atual", value: formatCurrency(portfolio.totals.current_amount) },
+    { label: "Saldo", value: formatCurrency(portfolio.totals.balance) },
+    { label: "Rendimento", value: formatPercentage(portfolio.totals.earnings_percentage) },
+  ];
 
   return (
     <div className="page-container">
@@ -118,6 +203,40 @@ export default function Investments() {
           onCancel={() => setIsCreating(false)}
           onSuccess={handleCreateSuccess}
         />
+      )}
+
+      {showSummary && (
+        <section className="portfolio-summary">
+          <div className="summary-grid">
+            {summaryItems.map((item) => (
+              <div className="summary-item" key={item.label}>
+                <span className="summary-label">{item.label}</span>
+                <span className="summary-value">{item.value}</span>
+              </div>
+            ))}
+          </div>
+
+          {portfolio.allocation.length > 0 && (
+            <div className="allocation-list">
+              {portfolio.allocation.map((entry) => (
+                <div className="allocation-row" key={entry.kind ?? "sem-classe"}>
+                  <div className="allocation-head">
+                    <span className="allocation-name">{entry.kind_human}</span>
+                    <span className="allocation-value">
+                      {formatCurrency(entry.balance)} · {formatPercentage(entry.percentage)}
+                    </span>
+                  </div>
+                  <div className="progress-track">
+                    <div
+                      className="progress-bar"
+                      style={{ width: `${clampPercentage(entry.percentage)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       {!loading && investments.length === 0 && !displayError && !isCreating && (
@@ -320,6 +439,87 @@ export default function Investments() {
           padding: 80px 0;
           color: var(--text);
           gap: 16px;
+        }
+
+        .portfolio-summary {
+          background-color: var(--bg);
+          border: 1px solid var(--border);
+          border-radius: 16px;
+          padding: 24px;
+          margin-bottom: 24px;
+          text-align: left;
+          display: flex;
+          flex-direction: column;
+          gap: 20px;
+        }
+
+        .summary-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+          gap: 16px;
+        }
+
+        .summary-item {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+
+        .summary-label {
+          font-size: 14px;
+          color: var(--text);
+        }
+
+        .summary-value {
+          font-size: 20px;
+          font-weight: 600;
+          color: var(--text-h);
+          font-family: var(--mono);
+        }
+
+        .allocation-list {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+
+        .allocation-row {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+
+        .allocation-head {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 12px;
+        }
+
+        .allocation-name {
+          font-size: 14px;
+          color: var(--text-h);
+        }
+
+        .allocation-value {
+          font-size: 13px;
+          color: var(--text);
+          font-family: var(--mono);
+        }
+
+        .progress-track {
+          height: 8px;
+          background-color: var(--social-bg);
+          border-radius: 999px;
+          overflow: hidden;
+        }
+
+        .progress-bar {
+          height: 100%;
+          background-color: var(--accent);
+          border-radius: 999px;
+          transition: width 0.3s ease;
         }
 
         .investments-grid {
