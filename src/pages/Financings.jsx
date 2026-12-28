@@ -6,11 +6,12 @@ import {
   createFinancing,
   updateFinancing,
   deleteFinancing,
+  financingProgress,
 } from "../services/financings";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 import { useAsyncData } from "../hooks/useAsyncData";
-import { formatCurrency } from "../utils/format";
+import { formatCurrency, formatPercentage } from "../utils/format";
 
 const EMPTY_FORM = { name: "", borrowed_value: "", installments: "" };
 
@@ -18,6 +19,16 @@ function formatInstallments(value) {
   const installments = Number(value);
   if (!Number.isFinite(installments)) return "—";
   return `${installments} ${installments === 1 ? "parcela" : "parcelas"}`;
+}
+
+/**
+ * Largura da barra de progresso: `progress_percentage` pode passar de 100 e o
+ * clamp é apenas visual (o percentual exibido é o do backend).
+ */
+function clampPercentage(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.min(100, Math.max(0, parsed));
 }
 
 export default function Financings() {
@@ -292,6 +303,8 @@ export default function Financings() {
       <div className="financings-grid">
         {financings.map((financing) => {
           const isEditing = editingId === financing.id;
+          // Agregados do § 6.1 (`paid_total`/`remaining_total`/`progress_percentage`).
+          const progress = financingProgress(financing);
 
           return (
             <div
@@ -416,6 +429,45 @@ export default function Financings() {
                       {formatInstallments(financing.installments)}
                     </span>
                   </div>
+
+                  {progress && (
+                    <div className="financing-progress">
+                      <div className="financing-progress-values">
+                        <div className="financing-progress-value">
+                          <span className="financing-progress-caption">Pago</span>
+                          <span className="financing-progress-amount">
+                            {formatCurrency(progress.paidTotal)}
+                          </span>
+                        </div>
+                        <div className="financing-progress-value">
+                          <span className="financing-progress-caption">Restante</span>
+                          <span className="financing-progress-amount">
+                            {formatCurrency(progress.remainingTotal)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="progress-label">
+                        <span>Progresso</span>
+                        <span>
+                          {progress.progress === null
+                            ? "—"
+                            : formatPercentage(progress.progress)}
+                        </span>
+                      </div>
+
+                      <div className="progress-track">
+                        <div
+                          className="progress-bar"
+                          style={{ width: `${clampPercentage(progress.progress)}%` }}
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={Math.round(clampPercentage(progress.progress))}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   <div className="financing-actions">
                     <button
@@ -758,6 +810,57 @@ export default function Financings() {
         .balance-detail {
           font-size: 14px;
           color: var(--text);
+        }
+
+        .financing-progress {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          margin-top: 16px;
+        }
+
+        .financing-progress-values {
+          display: flex;
+          gap: 16px;
+        }
+
+        .financing-progress-value {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          flex: 1;
+        }
+
+        .financing-progress-caption {
+          font-size: 12px;
+          color: var(--text);
+        }
+
+        .financing-progress-amount {
+          font-size: 15px;
+          color: var(--text-h);
+          font-family: var(--mono);
+        }
+
+        .progress-label {
+          display: flex;
+          justify-content: space-between;
+          font-size: 13px;
+          color: var(--text);
+        }
+
+        .progress-track {
+          height: 8px;
+          border-radius: 999px;
+          background-color: var(--code-bg);
+          overflow: hidden;
+        }
+
+        .progress-bar {
+          height: 100%;
+          border-radius: 999px;
+          background-color: var(--accent);
+          transition: width 0.3s ease;
         }
 
         .financing-actions {

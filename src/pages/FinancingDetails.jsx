@@ -16,7 +16,7 @@ import {
   createPayment,
   updatePayment,
   deletePayment,
-  paymentsSummary,
+  financingMetrics,
   sortPaymentsByDateDesc,
   paymentTotal,
   PAYMENT_MONEY_FIELDS,
@@ -25,7 +25,17 @@ import {
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 import { useAsyncData } from "../hooks/useAsyncData";
-import { formatCurrency, formatDate, today } from "../utils/format";
+import { formatCurrency, formatDate, formatPercentage, today } from "../utils/format";
+
+/**
+ * Largura da barra de progresso: `progress_percentage` pode passar de 100
+ * (pago maior que o valor financiado) e o clamp é apenas visual.
+ */
+function clampPercentage(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.min(100, Math.max(0, parsed));
+}
 
 function emptyPayment() {
   return {
@@ -103,12 +113,19 @@ export default function FinancingDetails() {
   }, [showForm, editingPaymentId]);
 
   const payments = sortPaymentsByDateDesc(financing?.payments ?? []);
-  const summary = paymentsSummary(payments, financing?.installments);
-
-  const nextParcel =
-    payments
-      .filter((payment) => payment.ordinary)
-      .reduce((last, payment) => Math.max(last, Number(payment.parcel) || 0), 0) + 1;
+  // Agregados do backend (§ 6.2) com fallback no cálculo local: ver
+  // `financingMetrics` em `src/services/financings.js`.
+  const metrics = financingMetrics(financing);
+  const { summary } = metrics;
+  const progressWidth = clampPercentage(metrics.progress);
+  // `next_installment.predicted_total` é `null` quando não há ordinárias para prever.
+  const nextInstallmentLabel = metrics.nextInstallment
+    ? `Parcela ${metrics.nextInstallment.parcel}${
+        metrics.nextInstallment.predicted_total
+          ? ` · previsão ${formatCurrency(metrics.nextInstallment.predicted_total)}`
+          : ""
+      }`
+    : "Todas as parcelas pagas";
 
   const currentPayment = editingPaymentId
     ? payments.find((payment) => payment.id === editingPaymentId)
@@ -118,7 +135,7 @@ export default function FinancingDetails() {
   const parcelPreview = currentPayment
     ? currentPayment.parcel
     : form.ordinary
-      ? nextParcel
+      ? metrics.nextParcel
       : 0;
 
   const updateField = (field) => (e) => {
@@ -341,48 +358,53 @@ export default function FinancingDetails() {
               </div>
               <div className="summary-item">
                 <span className="summary-label">Total pago</span>
-                <span className="summary-value">{formatCurrency(summary.totalPaid)}</span>
+                <span className="summary-value">{formatCurrency(metrics.paidTotal)}</span>
               </div>
               <div className="summary-item">
                 <span className="summary-label">Parcelas pagas</span>
                 <span className="summary-value">
-                  {summary.paidParcels} de {financing.installments}
+                  {metrics.paidParcels} de {financing.installments}
                 </span>
               </div>
               <div className="summary-item">
                 <span className="summary-label">Parcelas restantes</span>
-                <span className="summary-value">{summary.remainingParcels}</span>
+                <span className="summary-value">{metrics.remainingParcels}</span>
+              </div>
+              <div className="summary-item">
+                <span className="summary-label">Próxima parcela</span>
+                <span className="summary-value">{nextInstallmentLabel}</span>
               </div>
               <div className="summary-item">
                 <span className="summary-label">Pagamentos registrados</span>
-                <span className="summary-value">{summary.count}</span>
+                <span className="summary-value">{metrics.count}</span>
               </div>
               <div className="summary-item">
                 <span className="summary-label">Último pagamento</span>
                 <span className="summary-value">
-                  {summary.lastPaymentDate ? formatDate(summary.lastPaymentDate) : "—"}
+                  {metrics.lastPaymentDate ? formatDate(metrics.lastPaymentDate) : "—"}
                 </span>
               </div>
             </div>
 
             <p className="summary-hint">
-              O total pago não inclui a correção monetária ({formatCurrency(summary.totalMonetaryCorrection)}),
-              que é somada ao saldo devedor pelo banco.
+              O total pago inclui a correção monetária ({formatCurrency(summary.totalMonetaryCorrection)}),
+              conforme a regra do backend. O progresso considera o valor pago sobre o valor
+              financiado.
             </p>
 
             <div className="progress-block">
               <div className="progress-label">
                 <span>Progresso do financiamento</span>
-                <span>{summary.progress.toFixed(1)}%</span>
+                <span>{formatPercentage(metrics.progress)}</span>
               </div>
               <div className="progress-track">
                 <div
                   className="progress-bar"
-                  style={{ width: `${summary.progress}%` }}
+                  style={{ width: `${progressWidth}%` }}
                   role="progressbar"
                   aria-valuemin={0}
                   aria-valuemax={100}
-                  aria-valuenow={Math.round(summary.progress)}
+                  aria-valuenow={Math.round(progressWidth)}
                 />
               </div>
             </div>
@@ -555,12 +577,6 @@ export default function FinancingDetails() {
                           {formatCurrency(paymentTotal(payment))}
                         </span>
                       </div>
-                      {Number(payment.monetary_correction) > 0 && (
-                        <p className="payment-total-hint">
-                          A correção monetária não entra no total: o banco soma esse valor ao saldo
-                          devedor.
-                        </p>
-                      )}
                     </div>
                   </li>
                 ))}
@@ -943,13 +959,6 @@ export default function FinancingDetails() {
         .payment-amount-total .payment-amount-value {
           font-weight: 700;
           color: var(--accent);
-        }
-
-        .payment-total-hint {
-          grid-column: 1 / -1;
-          margin: 0;
-          font-size: 12px;
-          color: var(--text);
         }
 
         .payment-form-section {

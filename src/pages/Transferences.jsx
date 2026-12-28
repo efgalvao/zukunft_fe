@@ -39,12 +39,20 @@ export default function Transferences() {
 
   // O contrato (e o legado) permitem qualquer conta do usuário como origem/destino:
   // o backend valida apenas a posse das contas e que elas sejam diferentes.
+  // As contas só são necessárias no formulário: o loader evita o `GET /accounts`
+  // no mount (mesmo padrão de `AccountDetails.jsx`).
   const fetchAccounts = useCallback(
-    async (options) => sortAccountsByName(await getAccountsReference(options)),
-    []
+    async (options) =>
+      isCreating ? sortAccountsByName(await getAccountsReference(options)) : [],
+    [isCreating]
   );
 
-  const { data: accounts, reload: loadAccounts } = useAsyncData(fetchAccounts, {
+  const {
+    data: accounts,
+    loading: accountsLoading,
+    reload: loadAccounts,
+  } = useAsyncData(fetchAccounts, {
+    deps: [isCreating],
     initialData: [],
     fallbackMessage: "Erro ao carregar as contas disponíveis para transferência.",
     onError: setAccountsError,
@@ -71,8 +79,9 @@ export default function Transferences() {
 
     setIsCreating(false);
 
-    // Recarrega a lista e os saldos das contas (origem/destino mudaram).
-    await Promise.all([loadTransferences({ silent: true }), loadAccounts()]);
+    // Recarrega a lista; os saldos das contas são relidos ao reabrir o formulário
+    // (`createTransference` invalida o cache de `accounts`).
+    await loadTransferences({ silent: true });
   };
 
   if (loading && transferences.length === 0) {
@@ -111,7 +120,14 @@ export default function Transferences() {
         </div>
       )}
 
-      {isCreating && (
+      {isCreating && accountsLoading && (
+        <div className="accounts-loading">
+          <Loader2 className="animate-spin" size={20} />
+          <span>Carregando contas disponíveis...</span>
+        </div>
+      )}
+
+      {isCreating && !accountsLoading && (
         <TransferForm
           accounts={accounts}
           onCancel={closeCreateForm}
@@ -172,6 +188,18 @@ export default function Transferences() {
           margin: 0 auto;
           padding: 40px 20px;
           flex-grow: 1;
+        }
+
+        .accounts-loading {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          padding: 24px;
+          border: 1px solid var(--border);
+          border-radius: 12px;
+          background-color: var(--bg);
+          color: var(--text);
+          margin-bottom: 24px;
         }
 
         .page-header {
