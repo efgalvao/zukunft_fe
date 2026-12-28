@@ -24,7 +24,7 @@ import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 import { useAsyncData } from "../hooks/useAsyncData";
 import DonutChart from "../components/DonutChart";
-import { formatCurrency, formatSignedPercentage } from "../utils/format";
+import { formatCurrency, formatSignedPercentage, toNumber } from "../utils/format";
 
 const NOW = new Date();
 const CURRENT_MONTH = NOW.getMonth() + 1;
@@ -32,10 +32,6 @@ const CURRENT_YEAR = NOW.getFullYear();
 
 // Mantém o relatório do mês anterior acessível sem exigir digitação de ano.
 const YEAR_OPTIONS = Array.from({ length: 11 }, (_, index) => CURRENT_YEAR - index);
-
-function sumTotals(list) {
-  return (list ?? []).reduce((total, item) => total + (Number(item.total) || 0), 0);
-}
 
 /**
  * Tom de cor de um valor monetário. Zero não é positivo: fica neutro para não
@@ -145,8 +141,10 @@ export default function PastSummary() {
   const categoryData = data?.category_data ?? [];
   const groupData = data?.group_data ?? [];
   const hasContent = Boolean(report);
-  const categoryTotal = sumTotals(categoryData);
-  const groupTotal = sumTotals(groupData);
+  // `totals` vem do backend (§ 9.3); o serviço garante o fallback pela soma das
+  // listas quando o campo ainda não existe.
+  const categoryTotal = toNumber(data?.totals?.categories);
+  const groupTotal = toNumber(data?.totals?.groups_with_invested);
 
   return (
     <div className="page-container">

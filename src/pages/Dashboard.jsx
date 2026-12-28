@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Wallet,
@@ -21,7 +21,7 @@ import {
   Minus,
 } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
-import { getHome, getSummary, downloadMonthReport } from "../services/home";
+import { getHome, downloadMonthReport } from "../services/home";
 import { parseApiError } from "../utils/apiErrors";
 import { useAsyncData } from "../hooks/useAsyncData";
 import DonutChart from "../components/DonutChart";
@@ -31,6 +31,7 @@ import {
   formatPercentage,
   formatReference,
   formatSignedPercentage,
+  toNumber,
 } from "../utils/format";
 
 // Mesmo recorte do legado/organizer_v2: até 6 relatórios anteriores.
@@ -50,11 +51,6 @@ const MONTH_LABELS = [
   "nov",
   "dez",
 ];
-
-function toNumber(value) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
 
 function parseReportDate(dateString) {
   if (!dateString) return null;
@@ -155,30 +151,18 @@ export default function Dashboard() {
   const [downloadError, setDownloadError] = useState(null);
   const [downloadSuccess, setDownloadSuccess] = useState(null);
 
-  // `getHome` alimenta apenas a saudação/período: se falhar, o dashboard
-  // continua útil com os dados do resumo.
-  const fetchDashboard = useCallback(async () => {
-    setError(null);
-
-    const [homeData, summaryData] = await Promise.all([
-      getHome().catch(() => null),
-      getSummary(),
-    ]);
-
-    return { home: homeData, summary: summaryData };
-  }, []);
-
+  // Um único request (`GET /home`) traz perfil/período + o bloco `summary`
+  // (§ 9.1); o serviço só cai para `GET /summary` se o bloco vier ausente.
   const {
     data: dashboard,
     loading,
     reload: loadData,
-  } = useAsyncData(fetchDashboard, {
+  } = useAsyncData(getHome, {
     initialData: null,
     fallbackMessage: "Erro ao carregar o resumo financeiro. Tente novamente mais tarde.",
     onError: setError,
   });
 
-  const home = dashboard?.home ?? null;
   const summary = dashboard?.summary ?? null;
 
   const handleDownload = async () => {
@@ -199,8 +183,8 @@ export default function Dashboard() {
     }
   };
 
-  // Todas as agregações são derivadas do único payload de `GET /summary`
-  // (nenhuma requisição extra) e recalculadas apenas quando ele muda.
+  // Todas as agregações são derivadas do único payload de `GET /home` (bloco
+  // `summary`, nenhuma requisição extra) e recalculadas apenas quando ele muda.
   const view = useMemo(() => {
     const report = summary?.user_report ?? null;
     const accounts = summary?.accounts ?? [];
@@ -507,8 +491,8 @@ export default function Dashboard() {
     historyRows,
   } = view;
 
-  const displayName = home?.user?.name || user?.name || user?.email || "";
-  const periodLabel = home?.current_period?.label || formatReportPeriod(report);
+  const displayName = dashboard?.user?.name || user?.name || user?.email || "";
+  const periodLabel = dashboard?.current_period?.label || formatReportPeriod(report);
   const previousLabel = previousReport ? formatReportPeriod(previousReport) : "";
   const comparisonLabel = previousLabel ? `vs. ${previousLabel}` : "vs. mês anterior";
 

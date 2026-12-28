@@ -2,6 +2,7 @@
 import api from "./api";
 import { normalizeTransaction } from "./transactions";
 import { attributesOf, extractList, extractResource, toArray } from "./normalizers";
+import { toNumber } from "../utils/format";
 
 const HOME_PATH = "/api/v1/home";
 const SUMMARY_PATH = "/api/v1/summary";
@@ -145,6 +146,27 @@ function normalizeShares(list) {
   }));
 }
 
+/** Soma de `total` em listas `[{ name, total }]` (fallback dos `totals` do backend). */
+function sumShares(list) {
+  return toArray(list).reduce((total, item) => total + toNumber(item?.total), 0);
+}
+
+/**
+ * `totals` (`api-backend-changes.md` § 9.3): denominadores já calculados pelo
+ * backend. Sem o campo, somamos as listas normalizadas para não zerar a tela.
+ * `groups` = despesas por grupo (inclui lançamentos legados sem categoria) e
+ * não é usado pela tela, por isso não tem fallback.
+ */
+function normalizePeriodTotals(source, categoryData, groupData) {
+  const totals = source && typeof source === "object" ? source : {};
+
+  return {
+    categories: totals.categories ?? sumShares(categoryData).toFixed(2),
+    groups: totals.groups ?? null,
+    groups_with_invested: totals.groups_with_invested ?? sumShares(groupData).toFixed(2),
+  };
+}
+
 /**
  * `category_data`/`group_data` vazios caem para `charts.*` (mesmo conteúdo em
  * formato de hash), mantendo a tela útil mesmo quando a API só envia o gráfico.
@@ -205,28 +227,12 @@ function normalizeAllocation(allocation) {
   };
 }
 
-/** `GET /api/v1/home` — usuário autenticado + período corrente. */
-export async function getHome() {
-  const response = await api.get(HOME_PATH);
-  const data = extractResource(response.data) ?? {};
-  const period = data.current_period ?? null;
-
-  return {
-    user: data.user ?? null,
-    current_period: period
-      ? {
-          month: period.month ?? null,
-          year: period.year ?? null,
-          label: period.label ?? "",
-        }
-      : null,
-  };
-}
-
-/** `GET /api/v1/summary` — resumo consolidado do mês corrente (dashboard). */
-export async function getSummary() {
-  const response = await api.get(SUMMARY_PATH);
-  const data = extractResource(response.data) ?? {};
+/**
+ * Normaliza o resumo consolidado. O payload é o mesmo em `GET /api/v1/summary`
+ * e no bloco `summary` embutido em `GET /api/v1/home` (§ 9.1/§ 9.2).
+ */
+function normalizeSummary(source) {
+  const data = source ?? {};
   const expenseByCategory = data.expense_by_category ?? {};
   const report = normalizeReport(data.user_report);
   const expensesByGroup = normalizeTotalsHash(data.expenses_by_group);
@@ -261,6 +267,40 @@ export async function getSummary() {
   };
 }
 
+/** `GET /api/v1/summary` — resumo consolidado do mês corrente (dashboard). */
+export async function getSummary() {
+  const response = await api.get(SUMMARY_PATH);
+
+  return normalizeSummary(extractResource(response.data));
+}
+
+/**
+ * `GET /api/v1/home` — usuário autenticado, período corrente e o bloco
+ * `summary` (§ 9.1, mesmo payload de `GET /api/v1/summary`). Enquanto o backend
+ * não enviar `summary`, cai para `GET /api/v1/summary`.
+ */
+export async function getHome() {
+  const response = await api.get(HOME_PATH);
+  const data = extractResource(response.data) ?? {};
+  const period = data.current_period ?? null;
+  const embeddedSummary =
+    data.summary && typeof data.summary === "object" && Object.keys(data.summary).length > 0
+      ? data.summary
+      : null;
+
+  return {
+    user: data.user ?? null,
+    current_period: period
+      ? {
+          month: period.month ?? null,
+          year: period.year ?? null,
+          label: period.label ?? "",
+        }
+      : null,
+    summary: embeddedSummary ? normalizeSummary(embeddedSummary) : await getSummary(),
+  };
+}
+
 /**
  * `GET /api/v1/past_summary` — resumo detalhado do período informado.
  * Variações chegam como `null` quando não existe base de comparação.
@@ -270,6 +310,8 @@ export async function getPastSummary({ month, year } = {}) {
     params: periodParams({ month, year }),
   });
   const data = extractResource(response.data) ?? {};
+  const categoryData = sharesWithChartFallback(data.category_data, data.charts?.categories);
+  const groupData = sharesWithChartFallback(data.group_data, data.charts?.groups);
 
   return {
     summary: normalizeReport(data.summary),
@@ -277,8 +319,9 @@ export async function getPastSummary({ month, year } = {}) {
     card_expenses_variation: data.card_expenses_variation ?? null,
     incomes_variation: data.incomes_variation ?? null,
     invested_variation: data.invested_variation ?? null,
-    category_data: sharesWithChartFallback(data.category_data, data.charts?.categories),
-    group_data: sharesWithChartFallback(data.group_data, data.charts?.groups),
+    category_data: categoryData,
+    group_data: groupData,
+    totals: normalizePeriodTotals(data.totals, categoryData, groupData),
     charts: {
       categories: data.charts?.categories ?? {},
       groups: data.charts?.groups ?? {},
