@@ -20,6 +20,7 @@ import {
   ACCOUNT_TYPE_OPTIONS,
   accountTypeLabel,
 } from "../services/accounts";
+import { getInvestments } from "../services/investments";
 import { parseApiError } from "../utils/apiErrors";
 import { useApiErrorHandler } from "../hooks/useApiErrorHandler";
 
@@ -67,6 +68,13 @@ export default function Accounts() {
   const [consolidatingId, setConsolidatingId] = useState(null);
   const [reports, setReports] = useState({});
 
+  // Saldo em investimentos por conta (`{ [accountId]: "150.00" }`)
+  const [investmentsByAccount, setInvestmentsByAccount] = useState({});
+  const [investmentsLoading, setInvestmentsLoading] = useState(true);
+  const [investmentsError, setInvestmentsError] = useState(null);
+
+  const handleInvestmentsError = useApiErrorHandler(setInvestmentsError);
+
   const loadAccounts = useCallback(async () => {
     try {
       setLoading(true);
@@ -81,13 +89,54 @@ export default function Accounts() {
     }
   }, [handleApiError]);
 
+  /**
+   * Investimentos da listagem. A API (`GET /api/v1/investments`) não aceita
+   * filtro por conta e devolve apenas investimentos ativos (`released: false`),
+   * então agrupamos no cliente pelo `account_id` somando o `balance` (valor
+   * atual total do investimento), mesmo critério usado em AccountDetails.jsx.
+   */
+  const loadInvestments = useCallback(
+    async ({ silent = false } = {}) => {
+      try {
+        if (!silent) setInvestmentsLoading(true);
+        setInvestmentsError(null);
+
+        const data = await getInvestments();
+        const totals = {};
+
+        data.forEach((investment) => {
+          if (investment.released) return;
+
+          const key = String(investment.account_id);
+          totals[key] = (totals[key] ?? 0) + (Number(investment.balance) || 0);
+        });
+
+        // Mantemos string com 2 casas, igual aos valores monetários do contrato.
+        setInvestmentsByAccount(
+          Object.fromEntries(
+            Object.entries(totals).map(([key, total]) => [key, total.toFixed(2)])
+          )
+        );
+      } catch (err) {
+        handleInvestmentsError(
+          err,
+          "Erro ao carregar o saldo em investimentos. Tente novamente mais tarde."
+        );
+        console.error(err);
+      } finally {
+        setInvestmentsLoading(false);
+      }
+    },
+    [handleInvestmentsError]
+  );
+
   useEffect(() => {
-    async function fetchAccounts() {
-      await loadAccounts();
+    async function fetchData() {
+      await Promise.all([loadAccounts(), loadInvestments()]);
     }
 
-    fetchAccounts();
-  }, [loadAccounts]);
+    fetchData();
+  }, [loadAccounts, loadInvestments]);
 
   const handleFormError = useCallback(
     (err, setFieldErrors, fallbackMessage) => {
@@ -190,6 +239,11 @@ export default function Accounts() {
       setReports((prev) => {
         const next = { ...prev };
         delete next[account.id];
+        return next;
+      });
+      setInvestmentsByAccount((prev) => {
+        const next = { ...prev };
+        delete next[String(account.id)];
         return next;
       });
       setSuccess(`Conta "${account.name}" excluída com sucesso.`);
@@ -300,9 +354,24 @@ export default function Accounts() {
         </div>
       )}
 
+      {investmentsError && (
+        <div className="error-message investments-error">
+          <span>{investmentsError}</span>
+          <button
+            type="button"
+            className="btn-link"
+            onClick={() => loadInvestments()}
+            disabled={investmentsLoading}
+          >
+            Tentar novamente
+          </button>
+        </div>
+      )}
+
       <div className="accounts-grid">
         {accounts.map((account) => {
           const report = reports[account.id];
+          const investmentsBalance = investmentsByAccount[String(account.id)];
           const isEditing = editingId === account.id;
 
           return (
@@ -414,14 +483,26 @@ export default function Accounts() {
                   </div>
 
                   <div className="account-balance">
-                    <span className="balance-label">Saldo Atual</span>
-                    <span
-                      className={`balance-amount ${
-                        Number(account.balance) < 0 ? "negative" : ""
-                      }`}
-                    >
-                      {formatCurrency(account.balance)}
-                    </span>
+                    <div className="account-balance-main">
+                      <span className="balance-label">Saldo Atual</span>
+                      <span
+                        className={`balance-amount ${
+                          Number(account.balance) < 0 ? "negative" : ""
+                        }`}
+                      >
+                        {formatCurrency(account.balance)}
+                      </span>
+                    </div>
+                    <div className="balance-subrow">
+                      <span className="balance-label">Investimentos</span>
+                      <span className="balance-investments">
+                        {investmentsBalance !== undefined
+                          ? formatCurrency(investmentsBalance)
+                          : investmentsLoading || investmentsError
+                            ? "—"
+                            : formatCurrency(0)}
+                      </span>
+                    </div>
                   </div>
 
                   {report && (
@@ -655,6 +736,30 @@ export default function Accounts() {
           text-align: left;
         }
 
+        .investments-error {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 12px;
+        }
+
+        .btn-link {
+          background: none;
+          border: none;
+          padding: 0;
+          color: var(--accent);
+          font-size: 14px;
+          font-weight: 500;
+          cursor: pointer;
+          text-decoration: underline;
+        }
+
+        .btn-link:disabled {
+          opacity: 0.6;
+          cursor: not-allowed;
+        }
+
         .empty-state {
           display: flex;
           flex-direction: column;
@@ -750,9 +855,31 @@ export default function Accounts() {
         .account-balance {
           display: flex;
           flex-direction: column;
-          gap: 4px;
+          gap: 12px;
           padding-top: 16px;
           border-top: 1px solid var(--border);
+        }
+
+        .account-balance-main {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+
+        .balance-subrow {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 12px;
+          padding-top: 8px;
+          border-top: 1px dashed var(--border);
+        }
+
+        .balance-investments {
+          font-family: var(--mono);
+          font-size: 16px;
+          font-weight: 600;
+          color: var(--text-h);
         }
 
         .balance-label {
