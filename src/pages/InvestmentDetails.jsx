@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import {
   TrendingUp,
@@ -12,6 +12,7 @@ import {
   Coins,
   Banknote,
   CircleDollarSign,
+  Landmark,
 } from "lucide-react";
 import {
   getInvestment,
@@ -250,6 +251,22 @@ export default function InvestmentDetails() {
     fallbackMessage: "Erro ao carregar as contas disponíveis para o investimento.",
     onError: setAccountsError,
   });
+
+  /**
+   * O `show` do investimento só traz `account_id` (api-contract § 7.2), sem o
+   * nome do banco/corretora. O nome vem das contas já carregadas para o
+   * formulário (cache de referência, sem request extra). As chaves são
+   * normalizadas com `String(...)` porque o `id` do JSON:API é string e
+   * `account_id` é número — mesmo padrão de `Investments.jsx`.
+   */
+  const accountId = investment?.account_id ?? null;
+
+  const accountName = useMemo(() => {
+    if (accountId == null) return null;
+
+    const account = accounts.find((item) => String(item.id) === String(accountId));
+    return account?.name ?? null;
+  }, [accounts, accountId]);
 
   const handleActionError = useCallback(
     (err, fallbackMessage) => {
@@ -503,11 +520,27 @@ export default function InvestmentDetails() {
           <div className="investment-icon">
             <TrendingUp size={26} />
           </div>
-          <div>
+          <div className="details-title-text">
             <h1>{investment.display_name || investment.name}</h1>
-            <p>
-              {investmentTypeLabel(investment.investment_type)}
+            <p className="details-subtitle">
+              <span>{investmentTypeLabel(investment.investment_type)}</span>
+              {accountName && (
+                <button
+                  type="button"
+                  className="details-account-link"
+                  title="Ver conta · banco / corretora"
+                  onClick={() => navigate(`/accounts/${investment.account_id}`)}
+                >
+                  <Landmark size={16} />
+                  <span>{accountName}</span>
+                </button>
+              )}
             </p>
+            <div className="investment-badges">
+              <span className="badge">{investmentKindLabel(investment.kind)}</span>
+              <span className="badge">{investmentBucketLabel(investment.bucket)}</span>
+              {investment.released && <span className="badge badge-released">Liquidado</span>}
+            </div>
           </div>
         </div>
 
@@ -515,29 +548,33 @@ export default function InvestmentDetails() {
           <button
             className="btn-secondary"
             onClick={showEditForm ? closeEditForm : openEditForm}
-            disabled={actionLoading !== null}
+            disabled={actionLoading !== null || submitting}
           >
             <Pencil size={18} />
             <span>{showEditForm ? "Fechar edição" : "Editar"}</span>
           </button>
-          <button
-            className="btn-secondary"
-            onClick={handleUpdateQuote}
-            disabled={actionLoading !== null}
-            title="Busca a cotação atual do ticker e grava uma nova posição"
-          >
-            {actionLoading === "quote" ? (
-              <Loader2 className="animate-spin" size={18} />
-            ) : (
-              <RefreshCw size={18} />
-            )}
-            <span>Atualizar cotação</span>
-          </button>
+          {/* `update_quote` busca o ticker na BrAPI (api-contract § 7.5): renda fixa não tem ticker. */}
+          {!fixedInvestment && (
+            <button
+              className="btn-secondary"
+              onClick={handleUpdateQuote}
+              disabled={actionLoading !== null || submitting}
+              title="Busca a cotação atual do ticker e grava uma nova posição"
+            >
+              {actionLoading === "quote" ? (
+                <Loader2 className="animate-spin" size={18} />
+              ) : (
+                <RefreshCw size={18} />
+              )}
+              <span>Atualizar cotação</span>
+            </button>
+          )}
           {!investment.released && (
             <button
               className="btn-danger"
               onClick={handleLiquidate}
-              disabled={actionLoading !== null}
+              disabled={actionLoading !== null || submitting}
+              title="Marca o investimento como liquidado: sai da listagem, mas continua acessível aqui"
             >
               {actionLoading === "liquidate" ? (
                 <Loader2 className="animate-spin" size={18} />
@@ -551,25 +588,19 @@ export default function InvestmentDetails() {
       </header>
 
       {(error || accountsError) && (
-        <div className="error-message">{error || accountsError}</div>
+        <div className="error-message" role="alert">
+          {error || accountsError}
+        </div>
       )}
 
       {success && (
-        <div className="success-message">
+        <div className="success-message" role="status">
           <CheckCircle2 size={18} />
           <span>{success}</span>
         </div>
       )}
 
       <div className="investment-details-card">
-        <div className="details-card-head">
-          <div className="investment-badges">
-            <span className="badge">{investmentKindLabel(investment.kind)}</span>
-            <span className="badge">{investmentBucketLabel(investment.bucket)}</span>
-            {investment.released && <span className="badge badge-released">Liquidado</span>}
-          </div>
-        </div>
-
         <div className="summary-grid">
           {summaryItems.map((item) => (
             <div className="summary-item" key={item.label}>
@@ -737,13 +768,15 @@ export default function InvestmentDetails() {
       )}
 
       <section className="details-section">
-        <div className="tabs">
+        <div className="tabs" role="tablist">
           {TABS.map((tab) => {
             const Icon = tab.icon;
             return (
               <button
                 key={tab.key}
                 type="button"
+                role="tab"
+                aria-selected={activeTab === tab.key}
                 className={`tab ${activeTab === tab.key ? "active" : ""}`}
                 onClick={() => setActiveTab(tab.key)}
               >
@@ -754,7 +787,7 @@ export default function InvestmentDetails() {
           })}
         </div>
 
-        <div className="tab-panel">
+        <div className="tab-panel" role="tabpanel">
           <h3>{TABS.find((tab) => tab.key === activeTab)?.label}</h3>
 
           {records.length === 0 ? (
@@ -877,18 +910,58 @@ export default function InvestmentDetails() {
 
         .details-title {
           display: flex;
-          align-items: center;
+          align-items: flex-start;
+          flex: 1 1 260px;
           gap: 16px;
+          min-width: 0;
         }
 
+        .details-title-text {
+          display: flex;
+          flex: 1;
+          flex-direction: column;
+          gap: 12px;
+          min-width: 0;
+        }
+
+        /* O h1 global (index.css) é 56px; aqui o título é de página de detalhe. */
         .details-title h1 {
-          margin: 0 0 6px;
+          margin: 0;
+          font-size: 32px;
+          line-height: 1.2;
         }
 
-        .details-title p {
+        /* Tipo à esquerda, banco/corretora à direita, na largura da coluna de título. */
+        .details-subtitle {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 14px;
           margin: 0;
           color: var(--text);
-          font-size: 15px;
+          font-size: 17px;
+          line-height: 1.4;
+        }
+
+        .details-account-link {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          margin-left: auto;
+          padding: 2px 0;
+          border: none;
+          background: none;
+          color: var(--text);
+          font-family: inherit;
+          font-size: 17px;
+          cursor: pointer;
+          transition: color 0.2s;
+        }
+
+        .details-account-link:hover {
+          color: var(--text-h);
+          text-decoration: underline;
         }
 
         .details-actions {
@@ -1004,10 +1077,6 @@ export default function InvestmentDetails() {
         .edit-card h2 {
           margin-top: 0;
           margin-bottom: 20px;
-        }
-
-        .details-card-head {
-          margin-bottom: 16px;
         }
 
         .investment-badges {
@@ -1286,7 +1355,12 @@ export default function InvestmentDetails() {
           }
 
           .details-title h1 {
-            font-size: 24px;
+            font-size: 26px;
+          }
+
+          .details-subtitle,
+          .details-account-link {
+            font-size: 15px;
           }
         }
       `}</style>
