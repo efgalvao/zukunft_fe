@@ -762,99 +762,6 @@ export default function Dashboard() {
         </section>
       </div>
 
-      <section className="panel">
-        <h2>
-          <Target size={20} />
-          <span>Por grupo · real × meta</span>
-        </h2>
-        <p className="panel-subtitle">
-          {groupRealTotal === 0
-            ? `Nenhuma despesa lançada no período · Meta ${formatCurrency(groupIdealTotal)}`
-            : `Real ${formatCurrency(groupRealTotal)} · Meta ${formatCurrency(groupIdealTotal)}`}
-          {groupRealTotal > 0 && groupIdealTotal > 0
-            ? ` · ${formatPercentage(percentOf(groupRealTotal, groupIdealTotal))} da meta`
-            : ""}
-        </p>
-        {groupRows.length > 0 ? (
-          <p className="panel-subtitle">
-            Real = débito + cartão + aportes
-            {expensesSummary && groupRealTotal > 0
-              ? ` (débito ${formatCurrency(expensesSummary.debit)} · cartão ${formatCurrency(expensesSummary.card)} · aportes ${formatCurrency(expensesSummary.invested)})`
-              : ""}
-            {" · barra = real, marcador = meta"}
-          </p>
-        ) : null}
-
-        {groupRows.length === 0 ? (
-          <p className="empty-text">Nenhuma despesa agrupada no período corrente.</p>
-        ) : (
-          <ul className="share-list">
-            {groupRows.map((row) => (
-              <li key={row.name} className="share-row">
-                <div className="share-head">
-                  <span className="share-name">{row.name}</span>
-                  <span className="share-value">
-                    {formatCurrency(row.total)} · {formatPercentage(row.percentage)}
-                  </span>
-                </div>
-
-                <div className="progress-track">
-                  <div className="progress-bar" style={{ width: `${row.realBar}%` }} />
-                  {row.targetBar !== null ? (
-                    <span
-                      className="progress-target"
-                      style={{ left: `${row.targetBar}%` }}
-                      title={`Meta: ${formatCurrency(row.ideal)}`}
-                    />
-                  ) : null}
-                </div>
-
-                <span
-                  className={`row-meta ${row.status === "above"
-                    ? "negative"
-                    : row.status === "below"
-                      ? "positive"
-                      : ""
-                    }`}
-                >
-                  {row.status === "above"
-                    ? `Acima da meta em ${formatCurrency(row.difference)}`
-                    : row.status === "below"
-                      ? `Abaixo da meta em ${formatCurrency(Math.abs(row.difference))}`
-                      : row.status === "on-target"
-                        ? "Na meta"
-                        : row.status === "empty"
-                          ? "Sem despesas no período"
-                          : "Sem meta definida"}
-                  {row.hasIdeal ? ` · meta ${formatCurrency(row.ideal)}` : ""}
-                </span>
-
-                {row.composition &&
-                  (row.composition.debit > 0 ||
-                    row.composition.card > 0 ||
-                    row.composition.invested > 0) ? (
-                  <span className="row-meta">
-                    {[
-                      row.composition.debit > 0
-                        ? `Débito ${formatCurrency(row.composition.debit)}`
-                        : null,
-                      row.composition.card > 0
-                        ? `Cartão ${formatCurrency(row.composition.card)}`
-                        : null,
-                      row.composition.invested > 0
-                        ? `Aportes ${formatCurrency(row.composition.invested)}`
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
       <h2 className="section-heading">
         <Landmark size={18} />
         <span>Contas e cartões</span>
@@ -1186,6 +1093,101 @@ export default function Dashboard() {
             height={240}
             emptyMessage="Sem relatórios para montar o gráfico."
           />
+        </section>
+      </div>
+
+      <div className="panels-grid chart-grid">
+        <section className="panel">
+          <h2>
+            <Target size={20} />
+            <span>Por grupo · real × meta</span>
+          </h2>
+          <p className="panel-subtitle">
+            {groupRealTotal === 0
+              ? `Nenhuma despesa lançada no período · Meta ${formatCurrency(groupIdealTotal)}`
+              : `Real ${formatCurrency(groupRealTotal)} · Meta ${formatCurrency(groupIdealTotal)}`}
+            {groupRealTotal > 0 && groupIdealTotal > 0
+              ? ` · ${formatPercentage(percentOf(groupRealTotal, groupIdealTotal))} da meta`
+              : ""}
+          </p>
+          {groupRows.length > 0 ? (
+            <p className="panel-subtitle">
+              Real = débito + cartão + aportes
+              {expensesSummary && groupRealTotal > 0
+                ? ` (débito ${formatCurrency(expensesSummary.debit)} · cartão ${formatCurrency(expensesSummary.card)} · aportes ${formatCurrency(expensesSummary.invested)})`
+                : ""}
+              {" · barra = real, marcador = meta"}
+            </p>
+          ) : null}
+
+          {groupRows.length === 0 ? (
+            <p className="empty-text">Nenhuma despesa agrupada no período corrente.</p>
+          ) : (
+            <ul className="share-list">
+              {groupRows.map((row) => (
+                <li key={row.name} className="share-row">
+                  <div className="share-head">
+                    <span className="share-name">{row.name}</span>
+                    <span className="share-value">
+                      {formatCurrency(row.total)} · {formatPercentage(row.percentage)}
+                    </span>
+                  </div>
+
+                  <div className="progress-track">
+                    <div className="progress-bar" style={{ width: `${row.realBar}%` }} />
+                    {row.targetBar !== null ? (
+                      <span
+                        className="progress-target"
+                        style={{ left: `${row.targetBar}%` }}
+                        title={`Meta: ${formatCurrency(row.ideal)}`}
+                      />
+                    ) : null}
+                  </div>
+
+                  <span
+                    className={`row-meta ${row.status === "above"
+                      ? "negative"
+                      : row.status === "below"
+                        ? "positive"
+                        : ""
+                      }`}
+                  >
+                    {row.status === "above"
+                      ? `Acima da meta em ${formatCurrency(row.difference)}`
+                      : row.status === "below"
+                        ? `Abaixo da meta em ${formatCurrency(Math.abs(row.difference))}`
+                        : row.status === "on-target"
+                          ? "Na meta"
+                          : row.status === "empty"
+                            ? "Sem despesas no período"
+                            : "Sem meta definida"}
+                    {row.hasIdeal ? ` · meta ${formatCurrency(row.ideal)}` : ""}
+                  </span>
+
+                  {row.composition &&
+                    (row.composition.debit > 0 ||
+                      row.composition.card > 0 ||
+                      row.composition.invested > 0) ? (
+                    <span className="row-meta">
+                      {[
+                        row.composition.debit > 0
+                          ? `Débito ${formatCurrency(row.composition.debit)}`
+                          : null,
+                        row.composition.card > 0
+                          ? `Cartão ${formatCurrency(row.composition.card)}`
+                          : null,
+                        row.composition.invested > 0
+                          ? `Aportes ${formatCurrency(row.composition.invested)}`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
     </main>

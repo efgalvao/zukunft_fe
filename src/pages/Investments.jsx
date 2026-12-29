@@ -1,6 +1,15 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { TrendingUp, Loader2, Plus, X, Target, CheckCircle2, Eye } from "lucide-react";
+import {
+  TrendingUp,
+  Loader2,
+  Plus,
+  X,
+  Target,
+  CheckCircle2,
+  Eye,
+  Landmark,
+} from "lucide-react";
 import {
   getInvestments,
   getInvestmentsSummary,
@@ -57,6 +66,18 @@ export default function Investments() {
     fallbackMessage: "Erro ao carregar as contas disponíveis para o investimento.",
     onError: setAccountsError,
   });
+
+  /**
+   * O contrato (`GET /api/v1/investments`) só traz `account_id`, sem o nome do
+   * banco/corretora. O nome vem das contas já carregadas para o formulário
+   * (cache de referência, sem request extra). As chaves são normalizadas com
+   * `String(...)` porque o `id` do JSON:API é string e `account_id` é número.
+   */
+  const accountNames = useMemo(() => {
+    const map = new Map();
+    accounts.forEach((account) => map.set(String(account.id), account.name));
+    return map;
+  }, [accounts]);
 
   /**
    * Resumo da carteira (§ 7.1b, JSON plano): totais e alocação já calculados
@@ -195,63 +216,78 @@ export default function Investments() {
       )}
 
       <div className="investments-grid">
-        {investments.map((investment) => (
-          <div
-            key={investment.id}
-            className="investment-item clickable-card"
-            onClick={() => navigate(`/investments/${investment.id}`)}
-          >
-            <div className="investment-top">
-              <div className="investment-info">
-                <div className="investment-icon">
-                  <TrendingUp size={24} />
+        {investments.map((investment) => {
+          const accountName =
+            investment.account_id != null
+              ? accountNames.get(String(investment.account_id))
+              : null;
+
+          return (
+            <div
+              key={investment.id}
+              className="investment-item clickable-card"
+              onClick={() => navigate(`/investments/${investment.id}`)}
+            >
+              <div className="investment-top">
+                <div className="investment-info">
+                  <div className="investment-icon">
+                    <TrendingUp size={24} />
+                  </div>
+                  <div className="investment-info-text">
+                    <h3 className="investment-name">{investment.name}</h3>
+                    <div className="investment-meta">
+                      <span className="investment-type">
+                        {investmentTypeLabel(investment.investment_type)}
+                      </span>
+                      {accountName && (
+                        <span className="investment-account" title="Banco / corretora">
+                          <Landmark size={14} />
+                          {accountName}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="investment-name">{investment.name}</h3>
-                  <span className="investment-type">
-                    {investmentTypeLabel(investment.investment_type)}
+                {investment.released && <span className="badge badge-released">Liquidado</span>}
+              </div>
+
+              <div className="investment-badges">
+                <span className="badge">{investmentKindLabel(investment.kind)}</span>
+                <span className="badge">{investmentBucketLabel(investment.bucket)}</span>
+              </div>
+
+              <div className="investment-values">
+                <div className="investment-value">
+                  <span className="balance-label">Valor investido</span>
+                  <span className="balance-amount">
+                    {formatCurrency(investment.invested_amount)}
+                  </span>
+                </div>
+                <div className="investment-value">
+                  <span className="balance-label">Valor atual</span>
+                  <span className="balance-amount">
+                    {formatCurrency(investment.current_amount)}
                   </span>
                 </div>
               </div>
-              {investment.released && <span className="badge badge-released">Liquidado</span>}
-            </div>
 
-            <div className="investment-badges">
-              <span className="badge">{investmentKindLabel(investment.kind)}</span>
-              <span className="badge">{investmentBucketLabel(investment.bucket)}</span>
-            </div>
-
-            <div className="investment-values">
-              <div className="investment-value">
-                <span className="balance-label">Valor investido</span>
-                <span className="balance-amount">
-                  {formatCurrency(investment.invested_amount)}
-                </span>
-              </div>
-              <div className="investment-value">
-                <span className="balance-label">Valor atual</span>
-                <span className="balance-amount">
-                  {formatCurrency(investment.current_amount)}
-                </span>
+              <div className="investment-actions">
+                <span className="balance-detail">{formatShares(investment.shares_total)}</span>
+                <button
+                  className="btn-secondary btn-investment-action"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate(`/investments/${investment.id}`);
+                  }}
+                  title="Ver detalhes do investimento"
+                >
+                  <Eye size={16} />
+                  <span>Ver detalhes</span>
+                </button>
               </div>
             </div>
-
-            <div className="investment-actions">
-              <span className="balance-detail">{formatShares(investment.shares_total)}</span>
-              <button
-                className="btn-secondary btn-investment-action"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  navigate(`/investments/${investment.id}`);
-                }}
-                title="Ver detalhes do investimento"
-              >
-                <Eye size={16} />
-                <span>Ver detalhes</span>
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <style>{`
@@ -509,6 +545,13 @@ export default function Investments() {
           display: flex;
           align-items: center;
           gap: 16px;
+          flex: 1;
+          min-width: 0;
+        }
+
+        .investment-info-text {
+          flex: 1;
+          min-width: 0;
         }
 
         .investment-icon {
@@ -529,11 +572,28 @@ export default function Investments() {
           color: var(--text-h);
         }
 
+        .investment-meta {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 12px;
+          row-gap: 4px;
+        }
+
         .investment-type {
           font-size: 13px;
           color: var(--text);
           text-transform: uppercase;
           letter-spacing: 0.5px;
+        }
+
+        .investment-account {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          margin-left: auto;
+          font-size: 13px;
+          color: var(--text);
         }
 
         .investment-badges {
